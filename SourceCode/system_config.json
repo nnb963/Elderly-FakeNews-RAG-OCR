@@ -1,0 +1,15 @@
+{
+  "threshold_danger": 65,
+  "threshold_suspect": 38,
+  "ml_confidence_threshold": 0.85,
+  "rag_min_similarity": 0.22,
+  "rag_strong_similarity": 0.30,
+  "rag_top_k": 3,
+  "rag_max_boost": 28,
+  "ocr_min_confidence": 0.65,
+  "ocr_preferred_backend": "auto",
+  "elderly_mode_default": true,
+  "elderly_font_px": 21,
+  "elderly_font_scale": 1.25,
+  "persona_pronoun": "Bác"
+}
