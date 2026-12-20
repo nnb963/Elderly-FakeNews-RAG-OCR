@@ -65,7 +65,7 @@ Không cần mạng hay khóa API, hệ thống vẫn chạy đầy đủ bằng
 
 ```powershell
 cd D:\CNPM\Elderly_FakeNews_System\SourceCode
-# Chạy toàn bộ bộ Unit Tests & UI AppTest (24 tests)
+# Chạy toàn bộ bộ Unit Tests, Regression Tests & UI AppTest (33 tests)
 ..\.venv\Scripts\python.exe -m pytest tests test_models.py -v
 
 # Chạy bộ Kiểm thử Hành vi 30 mẫu / 7 nhóm (gồm nhóm G đặc thù người cao tuổi)
