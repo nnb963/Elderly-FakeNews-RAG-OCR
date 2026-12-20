@@ -143,13 +143,39 @@ def _run_rapidocr(processed_png: bytes) -> tuple[str, float, str]:
     return reconstructed.strip(), round(avg_conf, 4), "rapidocr"
 
 
+def _redact_secret(msg: str, secret: str) -> str:
+    if secret and secret in msg:
+        return msg.replace(secret, "[REDACTED_KEY]")
+    return msg
+
+
+def _detect_ocr_artifacts(clean_text: str) -> list[str]:
+    notes: list[str] = []
+    tokens = clean_text.split()
+    non_url_tokens = [t for t in tokens if "://" not in t and "@" not in t]
+    if any(len(t) >= 21 for t in non_url_tokens):
+        notes.append(
+            "Một số từ trong ảnh bị dính liền hoặc mất dấu tiếng Việt do bộ đọc Offline. "
+            "Bác hoặc người thân có thể tách/sửa lại chữ trong ô bên dưới nếu cần."
+        )
+    elif any(
+        len(t) <= 3 and any(c.isalpha() for c in t) and any(c.isdigit() for c in t)
+        for t in non_url_tokens
+    ):
+        notes.append(
+            "Ảnh có ký tự dễ nhầm giữa chữ có dấu và số (ví dụ 'Sổ' -> 'S6'). "
+            "Bác nên kiểm tra nhanh ô chữ trích xuất bên dưới trước khi kết luận."
+        )
+    return notes
+
+
 def _run_gemini_vision(processed_png: bytes) -> tuple[str, float, str]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Chưa cấu hình GEMINI_API_KEY.")
 
     model = os.getenv("GEMINI_VISION_MODEL", "gemini-2.5-flash-lite")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     b64 = base64.b64encode(processed_png).decode("ascii")
     payload = {
         "contents": [
@@ -167,12 +193,21 @@ def _run_gemini_vision(processed_png: bytes) -> tuple[str, float, str]:
         ],
         "generationConfig": {"temperature": 0.0},
     }
-    resp = requests.post(url, json=payload, timeout=30)
-    resp.raise_for_status()
+    try:
+        resp = requests.post(
+            url,
+            headers={"x-goog-api-key": api_key},
+            json=payload,
+            timeout=(3.0, 25.0),
+        )
+        resp.raise_for_status()
+    except Exception as exc:
+        raise RuntimeError(_redact_secret(str(exc), api_key)) from exc
+
     candidates = resp.json().get("candidates", [])
     parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
     txt = "\n".join(p.get("text", "") for p in parts).strip()
-    return txt, (0.92 if txt else 0.0), f"gemini_vision ({model})"
+    return txt, (0.90 if txt else 0.0), f"gemini_vision ({model})"
 
 
 def _run_ollama_vision(processed_png: bytes) -> tuple[str, float, str]:
@@ -204,10 +239,12 @@ def extract_text_from_image(
     image_bytes: bytes,
     preferred_backend: str | None = None,
     backend_fn: Callable[[bytes], tuple[str, float, str]] | None = None,
+    allow_cloud_ocr: bool = False,
 ) -> OcrResult:
     """
     Trích xuất văn bản từ ảnh chụp màn hình hoặc ảnh chụp tin nhắn.
-    Luôn kiểm tra hợp lệ ảnh trước và đánh dấu `low_confidence` khi chữ mờ / quá ít.
+    Mặc định chỉ chạy cục bộ (RapidOCR / Ollama local) để không tải ảnh chưa che PII lên đám mây,
+    trừ khi người dùng chủ động chọn `gemini_vision` kèm `allow_cloud_ocr=True`.
     """
     try:
         processed = preprocess_image(image_bytes)
@@ -233,15 +270,14 @@ def extract_text_from_image(
             return OcrResult(ok=False, text="", confidence=0.0, engine="custom", low_confidence=True, error=str(exc))
     else:
         chain: list[Callable[[bytes], tuple[str, float, str]]] = []
-        if pref == "gemini_vision":
+        if pref == "gemini_vision" and allow_cloud_ocr:
             chain = [_run_gemini_vision, _run_rapidocr]
         elif pref == "ollama_vision":
             chain = [_run_ollama_vision, _run_rapidocr]
         elif pref == "rapidocr":
             chain = [_run_rapidocr]
         else:
-            if os.getenv("GEMINI_API_KEY", "").strip():
-                chain.append(_run_gemini_vision)
+            # Chế độ "auto" chỉ dùng các bộ đọc CỤC BỘ để bảo vệ ảnh chụp riêng tư chưa che PII
             if os.getenv("OLLAMA_VISION_MODEL", "").strip():
                 chain.append(_run_ollama_vision)
             chain.append(_run_rapidocr)
@@ -251,9 +287,11 @@ def extract_text_from_image(
         succeeded = False
         for runner in chain:
             try:
-                text, conf, eng = runner(processed)
-                succeeded = True
-                break
+                cand_text, cand_conf, cand_eng = runner(processed)
+                if cand_text.strip() or runner is chain[-1]:
+                    text, conf, eng = cand_text, cand_conf, cand_eng
+                    succeeded = True
+                    break
             except Exception as exc:
                 last_err = str(exc)
 
@@ -285,6 +323,10 @@ def extract_text_from_image(
         if alpha_count < 12:
             low_conf = True
             warnings.append("Nội dung đọc được từ ảnh rất ngắn, có thể ảnh bị cắt khuất tin nhắn.")
+        artifact_notes = _detect_ocr_artifacts(clean_text)
+        if artifact_notes:
+            low_conf = True
+            warnings.extend(artifact_notes)
 
     return OcrResult(
         ok=True,

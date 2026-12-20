@@ -124,6 +124,7 @@ def seed(n: int) -> pd.DataFrame:
             "final_label": final_label,
             "latency_ms": random.randint(45, 220),
             "feedback": feedback,
+            "feedback_id": "",
         })
 
         if i % 25 == 0:

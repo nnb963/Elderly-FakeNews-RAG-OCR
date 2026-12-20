@@ -15,8 +15,9 @@ import hashlib
 import os
 from datetime import datetime
 
-LOG_FILE = "audit_log.csv"
-LEGACY_FILE = "audit_log_legacy.csv"
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+LOG_FILE = os.path.join(_BASE_DIR, "audit_log.csv")
+LEGACY_FILE = os.path.join(_BASE_DIR, "audit_log_legacy.csv")
 
 LOG_FIELDS = [
     "timestamp",
@@ -35,6 +36,7 @@ LOG_FIELDS = [
     "final_label",
     "latency_ms",
     "feedback",
+    "feedback_id",
 ]
 
 # Đặt LOG_STORE_TEXT=0 nếu triển khai thật và không muốn giữ nội dung người dùng
@@ -103,6 +105,7 @@ def log_check(
         "final_label": final_label,
         "latency_ms": latency_ms,
         "feedback": feedback,
+        "feedback_id": "",
     }
 
     with open(LOG_FILE, "a", newline="", encoding="utf-8-sig") as f:
@@ -117,8 +120,9 @@ def log_feedback(
     final_label: int,
     risk_score: int = 0,
     level: str = "",
+    feedback_id: str = "",
 ):
-    """Ghi riêng một dòng cho lượt phản hồi 👍/👎."""
+    """Ghi riêng một dòng cho lượt phản hồi 👍/👎, gắn kèm feedback_id để có thể Undo."""
     _ensure_header()
     row = {k: "" for k in LOG_FIELDS}
     row.update(
@@ -130,7 +134,25 @@ def log_feedback(
             "level": level,
             "final_label": final_label,
             "feedback": feedback,
+            "feedback_id": feedback_id,
         }
     )
     with open(LOG_FILE, "a", newline="", encoding="utf-8-sig") as f:
         csv.DictWriter(f, fieldnames=LOG_FIELDS).writerow(row)
+
+
+def undo_logged_feedback(feedback_id: str) -> bool:
+    """Xóa dòng phản hồi bấm nhầm khỏi audit_log.csv khi người dùng bấm Hoàn tác."""
+    if not feedback_id or not os.path.exists(LOG_FILE):
+        return False
+    with open(LOG_FILE, "r", newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    kept = [r for r in rows if r.get("feedback_id") != feedback_id]
+    if len(kept) == len(rows):
+        return False
+    with open(LOG_FILE, "w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+        writer.writeheader()
+        for r in kept:
+            writer.writerow({k: r.get(k, "") for k in LOG_FIELDS})
+    return True

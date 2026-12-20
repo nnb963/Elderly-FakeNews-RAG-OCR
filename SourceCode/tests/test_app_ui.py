@@ -1,11 +1,16 @@
 import os
 from streamlit.testing.v1 import AppTest
+import audit_logger
+import feedback_queue
 
 
 APP_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app.py"))
 
 
-def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict():
+def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict(tmp_path, monkeypatch):
+    monkeypatch.setattr(audit_logger, "LOG_FILE", str(tmp_path / "audit_test.csv"))
+    monkeypatch.setattr(feedback_queue, "PENDING_FILE", str(tmp_path / "pending_test.csv"))
+
     at = AppTest.from_file(APP_PATH, default_timeout=20)
     at.run()
     assert not at.exception

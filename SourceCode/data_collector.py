@@ -63,7 +63,8 @@ HEADERS = {
     "Accept": "application/rss+xml, application/xml, text/xml, */*",
 }
 
-DATA_FILE = "du_lieu_tin_tuc.csv"
+import os
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "du_lieu_tin_tuc.csv")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

@@ -43,13 +43,14 @@ from sklearn.svm import LinearSVC
 
 import system_config
 
-# ── Đường dẫn file ───────────────────────────────────────────────────────────
-DATA_FILE = "du_lieu_tin_tuc.csv"
-MODEL_FILE = "mo_hinh_ai_tin_gia.pkl"
-FEEDBACK_FILE = "feedback_samples.csv"
-METRICS_FILE = "model_metrics.json"
-COMPARISON_FILE = "model_comparison.json"
-ACTIVE_MODEL_FILE = "active_model.txt"
+# ── Đường dẫn file (neo cố định theo thư mục SourceCode) ─────────────────────
+_BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_FILE = os.path.join(_BASE_DIR, "du_lieu_tin_tuc.csv")
+MODEL_FILE = os.path.join(_BASE_DIR, "mo_hinh_ai_tin_gia.pkl")
+FEEDBACK_FILE = os.path.join(_BASE_DIR, "feedback_samples.csv")
+METRICS_FILE = os.path.join(_BASE_DIR, "model_metrics.json")
+COMPARISON_FILE = os.path.join(_BASE_DIR, "model_comparison.json")
+ACTIVE_MODEL_FILE = os.path.join(_BASE_DIR, "active_model.txt")
 
 # Dưới ngưỡng này, ML tự nhận là "chưa chắc" và nhường cho LLM phân tích sâu
 CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.85"))

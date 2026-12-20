@@ -28,13 +28,19 @@ if TYPE_CHECKING:
     from rag_engine import RagMatch
     from rules_engine import Signal
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
 MODEL_NAME = os.getenv("OLLAMA_MODEL", "gemma:7b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "45"))
-CONNECT_TIMEOUT = 0.6
+CONNECT_TIMEOUT = 0.35
 CIRCUIT_COOLDOWN_SEC = 15.0
 _ollama_down_until: float = 0.0
+
+
+def _redact_secret(msg: str, secret: str) -> str:
+    if secret and secret in msg:
+        return msg.replace(secret, "[REDACTED_KEY]")
+    return msg
 
 
 def reset_circuit_breaker() -> None:
@@ -117,14 +123,21 @@ def _active_provider() -> str:
 
 def is_available() -> bool:
     """Kiểm tra nhanh xem LLM (Gemini API hoặc Ollama local) có sẵn sàng không."""
+    global _ollama_down_until
     provider = _active_provider()
     if provider == "gemini":
         return bool(os.getenv("GEMINI_API_KEY", "").strip())
+    if time.monotonic() < _ollama_down_until:
+        return False
     try:
         base = OLLAMA_URL.split("/api/")[0]
-        r = requests.get(f"{base}/api/tags", timeout=2)
-        return r.status_code == 200
+        r = requests.get(f"{base}/api/tags", timeout=(0.25, 0.5))
+        if r.status_code == 200:
+            _ollama_down_until = 0.0
+            return True
+        return False
     except Exception:
+        _ollama_down_until = time.monotonic() + CIRCUIT_COOLDOWN_SEC
         return False
 
 
@@ -271,10 +284,10 @@ def analyze_news(
     if provider == "ollama" and time.monotonic() < _ollama_down_until:
         return _failed("Không kết nối được máy chủ LLM cục bộ (Ollama đang tạm ngắt mạch 15s).")
 
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
     try:
         if provider == "gemini":
-            api_key = os.getenv("GEMINI_API_KEY", "").strip()
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
             payload = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"parts": [{"text": user_content}]}],
@@ -283,7 +296,12 @@ def analyze_news(
                     "responseMimeType": "application/json",
                 },
             }
-            response = requests.post(url, json=payload, timeout=(3.0, TIMEOUT))
+            response = requests.post(
+                url,
+                headers={"x-goog-api-key": api_key},
+                json=payload,
+                timeout=(3.0, TIMEOUT),
+            )
             response.raise_for_status()
             candidates = response.json().get("candidates", [])
             content = candidates[0]["content"]["parts"][0]["text"]
@@ -314,7 +332,7 @@ def analyze_news(
     except (KeyError, IndexError, json.JSONDecodeError, ValueError):
         return _failed("LLM trả về dữ liệu không đúng định dạng JSON.")
     except Exception as e:
-        return _failed(str(e))
+        return _failed(_redact_secret(str(e), api_key))
 
 
 def _failed(message: str) -> dict:

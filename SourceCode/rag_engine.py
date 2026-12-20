@@ -104,10 +104,20 @@ def _get_index(kb_path: str | None = None) -> _DualRagIndex:
 _REPORTING_PATTERNS = (
     r"\b(cong an|co quan dieu tra|vien kiem sat|toa an|cuc an toan thong tin)\b"
     r".{0,55}\b(vua |da )?(khoi to|bat giu|triet pha|xet xu|canh bao|khuyen cao)\b",
-    r"\b(bo y te|bao hiem xa hoi|ngan hang nha nuoc|co quan chuc nang|chuyen gia)\b"
-    r".{0,60}\b(khuyen cao|canh bao|bac bo|khang dinh)\b",
+    r"\b(bo y te|bao hiem xa hoi|ngan hang nha nuoc|co quan chuc nang|chuyen gia|benh vien)\b"
+    r".{0,65}\b(khuyen cao|canh bao|bac bo|khang dinh|cho biet)\b",
+    r"\b(bao cao|thong ke).{0,45}\b(benh vien|bo y te|cuc an toan thong tin|cho biet)\b",
+    r"\b(vi tin don|truoc tin don|thong tin tren la sai su that|tin don that thiet|bac bo tin don)\b",
     r"\btheo (vnexpress|tuoitre|thanhnien|dantri|vtv|nhandan|baochinhphu|bo y te|cuc an toan thong tin)\b",
-    r"\b(thong tin tren la sai su that|tin don that thiet|bac bo tin don)\b",
+)
+
+_THIRD_PARTY_QUOTE_GUARD = re.compile(
+    r"\b(cac doi tuong|nhom nay|ke gian|theo dieu tra|thu doan)\b.{0,45}$"
+)
+
+_ACTION_NEGATION_GUARD = re.compile(
+    r"\b(khong bao gio|tuyet doi khong|dung bao gio|canh giac|khuyen cao|"
+    r"(khong|dung)\s+(cung cap|bam|truy cap|chuyen|ket ban|lam theo))\b"
 )
 
 _DIRECT_SCAM_ACTION_PATTERNS = (
@@ -126,12 +136,14 @@ def classify_query_intent(text: str) -> str:
 
     flat = rules_engine.strip_accents_keep_len(text).lower()
 
-    # Nếu chứa link giả mạo hoặc mệnh lệnh dụ dỗ trực tiếp không đi sau phủ định -> luôn là claim/scam
+    # Nếu chứa link giả mạo hoặc mệnh lệnh dụ dỗ trực tiếp không đi sau phủ định hay trích dẫn điều tra -> luôn là claim/scam
     for pat in _DIRECT_SCAM_ACTION_PATTERNS:
         for m in re.finditer(pat, flat):
-            prefix = flat[max(0, m.start() - 70):m.start()]
-            if not any(neg in prefix for neg in ("khong ", "khong bao gio", "dung ", "canh giac")):
-                return INTENT_CLAIM
+            prefix = flat[max(0, m.start() - 85):m.start()]
+            same_sentence = re.split(r"[.!?]", prefix)[-1]
+            if _ACTION_NEGATION_GUARD.search(same_sentence) or _THIRD_PARTY_QUOTE_GUARD.search(same_sentence):
+                continue
+            return INTENT_CLAIM
 
     for pat in _REPORTING_PATTERNS:
         if re.search(pat, flat):

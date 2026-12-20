@@ -49,9 +49,15 @@ GROUP_SAFE = "safe"
 
 # Cụm phủ định. Nếu xuất hiện ngay trước một dấu hiệu, dấu hiệu đó bị bỏ qua:
 # "TUYỆT ĐỐI KHÔNG cung cấp mã OTP" là lời cảnh báo, không phải lời đòi.
-NEGATION_CUES = (
-    "khong", "dung ", "chua bao gio", "khong bao gio", "canh giac", "khuyen cao",
-    "canh bao", "luu y", "de phong", "tranh ",
+# Cụm phủ định có ranh giới từ rõ ràng — tránh khớp nhầm các cụm vô hại như
+# "không rõ thủ tục", "không gian mạng", hay "người dùng".
+_NEGATION_PATTERN = re.compile(
+    r"\b("
+    r"tuyet doi khong|khong bao gio|chua bao gio|dung bao gio|"
+    r"khuyen cao|canh giac|canh bao|de phong|"
+    r"(khong|dung|tranh)\s+(nen\s+|duoc\s+|bao gio\s+|he\s+)?"
+    r"(cung cap|chia se|tiet lo|doc|bam|truy cap|chuyen|ket ban|lam theo|nghe theo|tin|gui|nhap|yeu cau)"
+    r")\b"
 )
 NEGATION_WINDOW = 95  # số ký tự tối đa nhìn ngược lại trong cùng một câu
 
@@ -191,9 +197,9 @@ RULES: list[dict] = [
         "weight": 26,
         "guard_negation": True,
         "patterns": [
-            r"\b(me|ba|bo|ong|ba|bac|co|chu) oi (con|chau) day\b",
+            r"\b(me|ba|bo|ong|bac|co|chu) oi (con|chau) day\b",
             r"(mat|hong|hu|rot) dien thoai.{0,45}(so moi|muon may|nhan nho)",
-            r"(cap cuu|tai nan|nhap vien|vien phi).{0,55}(can gap|chuyen giup|chuyen khoan|muon)",
+            r"(cap cuu|tai nan|nhap vien|vien phi).{0,55}(can gap|chuyen giup|chuyen khoan|muon tien|cho con muon|vay gap)",
             r"dung goi (lai|dien).{0,45}(benh vien|khong nghe may|so nay)",
             r"khong duoc tiet lo voi bat ky ai.{0,25}ke ca nguoi than",
         ],
@@ -355,7 +361,7 @@ def _check_formatting(text: str, flat: str) -> Signal | None:
     for m in re.finditer(r"\b[A-ZĐÀ-Ỹ]{5,}(?:\s+[A-ZĐÀ-Ỹ]{2,}){1,}", text):
         # Ngân hàng vẫn viết hoa phần khuyến cáo bảo mật. Viết hoa một lời dặn
         # không phải là giật gân, nên bỏ qua khối chữ hoa có chứa phủ định.
-        if any(cue in flat[m.start():m.end()] for cue in NEGATION_CUES):
+        if _NEGATION_PATTERN.search(flat[m.start():m.end()]):
             continue
         spans.append(m.span())
 
@@ -380,10 +386,10 @@ def _has_trusted_domain(lowered: str) -> bool:
 
 # ── Hàm chính ────────────────────────────────────────────────────────────────
 def _is_negated(flat: str, start: int) -> bool:
-    """Có cụm phủ định/khuyến cáo ngay trước vị trí khớp trong cùng một câu không?"""
+    """Có cụm phủ định/khuyến cáo thực sự ngay trước vị trí khớp trong cùng một câu không?"""
     prefix = flat[max(0, start - NEGATION_WINDOW):start]
     same_sentence = re.split(r"[.!?]", prefix)[-1]
-    return any(cue in same_sentence for cue in NEGATION_CUES)
+    return bool(_NEGATION_PATTERN.search(same_sentence))
 
 
 def analyze(text: str) -> dict:

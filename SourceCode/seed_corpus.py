@@ -176,11 +176,11 @@ FAKE_ARTICLES: list[tuple[str, str]] = [
     ("Bài thuốc lá rừng chữa dứt điểm tiểu đường, bệnh nhân lớn tuổi bỏ hẳn insulin",
      "Nhiều bài đăng nhắm vào người cao tuổi khẳng định chỉ cần sắc uống loại lá rừng này trong 7 ngày là đường huyết về mức bình thường vĩnh viễn và có thể bỏ hoàn toàn thuốc bệnh viện."),
     ("Thông báo khẩn: Người hưởng lương hưu không kết bạn Zalo cập nhật VssID sẽ bị cắt trợ cấp",
-     "Tin nhắn mạo danh cơ quan Bảo hiểm xã hội yêu cầu các bác hưu trí kết bạn Zalo với cán bộ hỗ trợ và bấm vào đường dẫn lạ để đồng bộ sổ lương hưu và thẻ BHYT trong ngày."),
+     "Ban chi trả lương hưu thông báo sổ hưu trí và thẻ BHYT của quý bác chưa đồng bộ dữ liệu mới. Đề nghị bác kết bạn Zalo cán bộ hỗ trợ để xác nhận ngay trong hôm nay tránh bị tạm dừng lương hưu."),
     ("Sữa non nhập khẩu thần kỳ giúp người già tái tạo sụn khớp và ngừa đột quỵ 100%",
-     "Chương trình quảng cáo trực tuyến giả danh bác sĩ bệnh viện lớn giới thiệu loại sữa hạt và sữa non chữa khỏi hoàn toàn thoái hóa khớp, tặng quà miễn phí nhưng yêu cầu đóng phí hồ sơ."),
-    ("Chiêu trò tặng quà tri ân hội người cao tuổi rồi thu tiền cước và bán thực phẩm giả",
-     "Các đối tượng nhắn tin mời các cụ ông cụ bà nhận ghế massage hoặc sữa tri ân miễn phí, chỉ cần chuyển khoản trước phí vận chuyển và phí bảo hiểm bưu phẩm."),
+     "Tin vui cho người cao tuổi: Chỉ cần uống 2 ly sữa non xương khớp này mỗi ngày sẽ tái tạo hoàn toàn sụn khớp đã mòn, chữa khỏi thoái hóa cột sống và phòng ngừa đột quỵ 100% mà không cần dùng thuốc."),
+    ("Chương trình tặng quà tri ân Hội Người cao tuổi miễn phí chỉ cần đóng trước phí hồ sơ",
+     "Chúc mừng bác có tên trong danh sách Hội Người cao tuổi được tặng miễn phí máy đo huyết áp và ghế massage trị liệu. Bác vui lòng chuyển khoản trước 390 nghìn đồng phí hồ sơ và bảo hiểm vận chuyển để nhận quà."),
 ]
 
 # ── Tin THẬT ở dạng tin nhắn / thông báo ngắn (nhan = 1) ─────────────────────

@@ -20,7 +20,8 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from audit_logger import LOG_FILE, log_check, log_feedback
+from audit_logger import LOG_FILE, log_check, log_feedback, undo_logged_feedback
+import app_helpers
 import feedback_queue
 import generate_demo_images
 import llm_engine
@@ -409,12 +410,13 @@ def render_rag_cards(matches) -> str:
         warn_cls = "rag-card-warn" if m.category in ("tin_gia_da_bac_bo", "canh_bao_lua_dao") else ""
         badge = cat_labels.get(m.category, m.category)
         sim_pct = int(round(m.similarity * 100))
+        safe_url = m.source_url if m.source_url.startswith(("https://", "http://")) else "#"
         cards.append(
             f'<div class="rag-card {warn_cls}">'
             f'  <div class="rag-source">'
             f'    <span>{html.escape(badge)} · Độ khớp {sim_pct}%</span>'
-            f'    <a class="rag-link" href="{html.escape(m.source_url)}" target="_blank" rel="noopener noreferrer">'
-            f'Nguồn: {html.escape(m.source_name)} ↗</a>'
+            f'    <a class="rag-link" href="{html.escape(safe_url)}" target="_blank" rel="noopener noreferrer">'
+            f'Cổng chính thức: {html.escape(m.source_name)} ↗</a>'
             f"  </div>"
             f"  <div><strong>{html.escape(m.title)}</strong></div>"
             f"  <div style='margin-top:4px;'>{html.escape(m.fact_summary)}</div>"
@@ -424,49 +426,7 @@ def render_rag_cards(matches) -> str:
 
 
 def render_tts_player(speech_text: str) -> None:
-    payload_json = json.dumps(speech_text, ensure_ascii=False)
-    tts_html = f"""
-    <div style="display:flex; gap:10px; align-items:center; font-family:'Be Vietnam Pro',sans-serif; margin: 4px 0;">
-      <button id="btnSpeak" style="
-        background:#1F3685; color:#fff; border:none; border-radius:10px;
-        padding:11px 18px; font-size:17px; font-weight:700; cursor:pointer;">
-        🔊 Nghe đọc kết luận bằng giọng nói
-      </button>
-      <button id="btnStop" style="
-        background:#FFFFFF; color:#121A26; border:1.5px solid #CBD3DF; border-radius:10px;
-        padding:11px 15px; font-size:16px; font-weight:600; cursor:pointer;">
-        ⏹️ Dừng đọc
-      </button>
-      <span id="ttsHint" style="font-size:14px; color:#445063;"></span>
-    </div>
-    <script>
-      const textToRead = {payload_json};
-      const btnSpeak = document.getElementById("btnSpeak");
-      const btnStop = document.getElementById("btnStop");
-      const hint = document.getElementById("ttsHint");
-      btnSpeak.onclick = () => {{
-        if (!('speechSynthesis' in window)) {{
-          hint.innerText = "Trình duyệt chưa hỗ trợ đọc giọng nói.";
-          return;
-        }}
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(textToRead);
-        utter.lang = "vi-VN";
-        utter.rate = 0.92;
-        const voices = window.speechSynthesis.getVoices();
-        const viVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith("vi"));
-        if (viVoice) utter.voice = viVoice;
-        utter.onstart = () => {{ hint.innerText = "Đang đọc cho Bác nghe..."; }};
-        utter.onend = () => {{ hint.innerText = "Đã đọc xong."; }};
-        window.speechSynthesis.speak(utter);
-      }};
-      btnStop.onclick = () => {{
-        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-        hint.innerText = "";
-      }};
-    </script>
-    """
-    components.html(tts_html, height=62)
+    components.html(app_helpers.build_tts_html(speech_text), height=62)
 
 
 # ── Đầu trang & Thanh trợ năng cho Người lớn tuổi ────────────────────────────
@@ -685,7 +645,9 @@ if v:
         )
 
         def _do_undo():
-            feedback_queue.undo_feedback(st.session_state.last_feedback_id)
+            fid = st.session_state.last_feedback_id
+            feedback_queue.undo_feedback(fid)
+            undo_logged_feedback(fid)
             st.session_state.last_feedback_id = ""
             st.session_state.feedback_done = False
 
@@ -702,7 +664,7 @@ if v:
                 risk_score=v.score,
                 level=v.level,
             )
-            log_feedback(v.masked_text, kind, suggested, v.score, v.level)
+            log_feedback(v.masked_text, kind, suggested, v.score, v.level, feedback_id=fid)
             st.session_state.last_feedback_id = fid
             st.session_state.feedback_done = True
 
