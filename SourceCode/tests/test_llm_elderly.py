@@ -27,6 +27,7 @@ def test_build_offline_explanation_uses_elderly_pronoun_and_cites_rag():
 
 
 def test_analyze_news_injects_rag_context_into_ollama_payload():
+    llm_engine.reset_circuit_breaker()
     rag = [
         RagMatch(
             id="kb_02",
@@ -61,3 +62,17 @@ def test_analyze_news_injects_rag_context_into_ollama_payload():
     user_msg = sent_payload["messages"][1]["content"]
     assert "BHXH Việt Nam" in user_msg
     assert "1900 9068" in res["loi_khuyen"]
+
+
+def test_ollama_circuit_breaker_skips_repeated_dead_connections():
+    import requests as req
+
+    llm_engine.reset_circuit_breaker()
+    with patch("llm_engine.requests.post", side_effect=req.exceptions.ConnectionError("refused")) as mock_post:
+        r1 = llm_engine.analyze_news("tin thu 1", ml_label=0, ml_confidence=0.6)
+        r2 = llm_engine.analyze_news("tin thu 2", ml_label=0, ml_confidence=0.6)
+    assert r1["ok"] is False
+    assert r2["ok"] is False
+    assert mock_post.call_count == 1
+    llm_engine.reset_circuit_breaker()
+

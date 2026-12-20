@@ -41,6 +41,8 @@ from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 from sklearn.svm import LinearSVC
 
+import system_config
+
 # ── Đường dẫn file ───────────────────────────────────────────────────────────
 DATA_FILE = "du_lieu_tin_tuc.csv"
 MODEL_FILE = "mo_hinh_ai_tin_gia.pkl"
@@ -497,11 +499,14 @@ def predict(text: str) -> dict:
     proba_real = float(prob_dict.get(LABEL_REAL, 0.0))
     label = LABEL_FAKE if proba_fake >= proba_real else LABEL_REAL
     confidence = float(max(probas))
+    cfg_threshold = float(
+        system_config.load_config().get("ml_confidence_threshold", CONFIDENCE_THRESHOLD)
+    )
 
     return {
         "label": label,
         "confidence": confidence,
-        "is_certain": confidence >= CONFIDENCE_THRESHOLD,
+        "is_certain": confidence >= cfg_threshold,
         "proba_fake": proba_fake,
         "proba_real": proba_real,
     }

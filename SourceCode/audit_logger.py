@@ -21,11 +21,13 @@ LEGACY_FILE = "audit_log_legacy.csv"
 LOG_FIELDS = [
     "timestamp",
     "text_hash",
+    "input_source",
     "masked_text",
     "risk_score",
     "level",
     "rule_score",
     "rule_signals",
+    "rag_hits",
     "ml_label",
     "ml_confidence",
     "llm_used",
@@ -77,6 +79,8 @@ def log_check(
     final_label: int,
     latency_ms: int,
     feedback: str = "",
+    input_source: str = "text",
+    rag_hits: list[str] | None = None,
 ) -> str:
     """Ghi một lượt kiểm tra. Trả về text_hash để nối với dòng feedback sau đó."""
     _ensure_header()
@@ -85,11 +89,13 @@ def log_check(
     row = {
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "text_hash": h,
+        "input_source": input_source,
         "masked_text": (masked_text or "")[:TEXT_LIMIT] if STORE_TEXT else "",
         "risk_score": risk_score,
         "level": level,
         "rule_score": rule_score,
         "rule_signals": "|".join(rule_signals),
+        "rag_hits": "|".join(rag_hits or []),
         "ml_label": ml_label,
         "ml_confidence": f"{ml_confidence:.3f}",
         "llm_used": int(bool(llm_used)),

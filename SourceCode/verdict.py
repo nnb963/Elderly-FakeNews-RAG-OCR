@@ -1,35 +1,28 @@
 """
-verdict.py — Gộp kết quả ba lớp thành một kết luận duy nhất
+verdict.py — Tầng hợp nhất kết quả 4 lớp độc lập thành kết luận hướng tới người lớn tuổi
 
-Ba lớp độc lập:
-  1. rules_engine — luật, chạy local, luôn có
-  2. ml_model     — TF-IDF + Logistic Regression, chạy local
-  3. llm_engine   — chỉ gọi khi cần, có thể vắng mặt
-
-Điểm khác biệt so với bản cũ: kết luận có ba mức thay vì nhị phân thật/giả.
-Một hệ thống nói "đáng ngờ, hãy kiểm chứng" thì trung thực hơn là bắt buộc
-phải chọn một trong hai khi bản thân nó cũng không chắc.
+Bốn lớp độc lập chịu lỗi:
+  1. rules_engine — bộ luật hai chiều (12 luật cộng + 4 luật trừ), luôn chạy local
+  2. ml_model     — TF-IDF + mô hình học máy, chạy local
+  3. rag_engine   — đối chiếu kho tri thức chính thống (có dấu & không dấu), chạy local
+  4. llm_engine   — phân tích sâu dựa trên bằng chứng RAG (có bộ giải thích dự phòng khi offline)
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import llm_engine
 import ml_model
+import rag_engine
+from rag_engine import RagMatch
 import rules_engine
+import system_config
 
-# Trọng số tối đa của lớp luật khi nó tìm được nhiều bằng chứng
 W_RULES = 0.45
-
-# Mức điểm luật được coi là "đã có đủ tiếng nói". Dưới mức này, tiếng nói của
-# lớp luật giảm tuyến tính, và ML chiếm phần còn lại.
 RULES_FULL_VOICE = 50
-
-# Tiếng nói của bằng chứng âm khi trừ vào điểm cuối
 W_SAFE = 0.6
 
-# Ngưỡng phân mức
 THRESHOLD_DANGER = 65
 THRESHOLD_SUSPECT = 38
 
@@ -39,16 +32,16 @@ LEVEL_CLEAR = "binh_thuong"
 
 LEVEL_META = {
     LEVEL_DANGER: {
-        "title": "Rất nhiều dấu hiệu lừa đảo",
-        "subtitle": "Đừng bấm link, đừng chuyển tiền, đừng cung cấp thông tin.",
+        "title": "Rất nhiều dấu hiệu lừa đảo hoặc tin giả",
+        "subtitle": "Bác bình tĩnh: Đừng bấm đường link, đừng chuyển tiền, đừng cung cấp mã OTP hay giấy tờ.",
     },
     LEVEL_SUSPECT: {
-        "title": "Đáng ngờ, cần kiểm chứng",
-        "subtitle": "Có vài dấu hiệu bất thường. Xác minh lại trước khi làm theo.",
+        "title": "Nội dung đáng ngờ, cần kiểm chứng lại",
+        "subtitle": "Có dấu hiệu bất thường hoặc chưa rõ nguồn gốc. Bác nên hỏi con cháu hoặc cơ quan chính thức trước khi làm theo.",
     },
     LEVEL_CLEAR: {
         "title": "Chưa thấy dấu hiệu bất thường",
-        "subtitle": "Không có nghĩa là chắc chắn an toàn — vẫn nên đối chiếu nguồn gốc.",
+        "subtitle": "Nội dung có vẻ hợp lệ, tuy nhiên bác vẫn giữ nguyên tắc không bao giờ đọc mã OTP cho người lạ.",
     },
 }
 
@@ -63,8 +56,13 @@ class Verdict:
     rules: dict
     llm: dict | None
     llm_used: bool
-    disagreement: bool          # ML và LLM (hoặc luật) đá nhau
-    binary_label: int           # 0 = giả, 1 = thật — dùng cho vòng feedback
+    disagreement: bool
+    binary_label: int           # 0 = giả/đáng ngờ, 1 = thật — dùng cho vòng feedback
+    rag_matches: list[RagMatch] = field(default_factory=list)
+    query_intent: str = rag_engine.INTENT_CLAIM
+    explanation: dict = field(default_factory=dict)
+    input_source: str = "text"
+    ocr_low_confidence: bool = False
 
     @property
     def title(self) -> str:
@@ -75,50 +73,83 @@ class Verdict:
         return LEVEL_META[self.level]["subtitle"]
 
 
-def _level_from_score(score: int) -> str:
-    if score >= THRESHOLD_DANGER:
+def _level_from_score(score: int, threshold_danger: int, threshold_suspect: int) -> str:
+    if score >= threshold_danger:
         return LEVEL_DANGER
-    if score >= THRESHOLD_SUSPECT:
+    if score >= threshold_suspect:
         return LEVEL_SUSPECT
     return LEVEL_CLEAR
 
 
-def check(text: str, force_llm: bool = False) -> Verdict:
+def check(
+    text: str,
+    force_llm: bool = False,
+    input_source: str = "text",
+    ocr_confidence: float | None = None,
+    elderly_mode: bool | None = None,
+) -> Verdict:
     """
-    Chạy toàn bộ luồng kiểm tra.
+    Chạy toàn bộ luồng kiểm tra 4 lớp (Luật + Học máy + RAG + LLM/Offline Fallback).
+    """
+    cfg = system_config.load_config()
+    threshold_danger = int(cfg.get("threshold_danger", THRESHOLD_DANGER))
+    threshold_suspect = int(cfg.get("threshold_suspect", THRESHOLD_SUSPECT))
+    rag_strong_sim = float(cfg.get("rag_strong_similarity", 0.30))
+    rag_max_boost = float(cfg.get("rag_max_boost", 28))
+    ocr_min_conf = float(cfg.get("ocr_min_confidence", 0.65))
+    use_elderly = bool(cfg.get("elderly_mode_default", True) if elderly_mode is None else elderly_mode)
 
-    force_llm=True: luôn gọi LLM. Mặc định chỉ gọi khi ML chưa đủ tự tin,
-    hoặc khi ML và bộ luật cho kết quả trái ngược nhau — đây chính là phần
-    "hybrid" mà bản cũ mô tả trong README nhưng chưa thực sự làm.
-    """
     masked = llm_engine.mask_personal_info(text)
 
     rules_result = rules_engine.analyze(masked)
     rule_score = rules_result["raw_score"]
     safe_score = rules_result["safe_score"]
+    has_bait = any(s.group == rules_engine.GROUP_BAIT for s in rules_result["signals"])
 
     ml_result = ml_model.predict(masked)
-    ml_fake_score = ml_result["proba_fake"] * 100
+    ml_fake_score = ml_result["proba_fake"] * 100.0
 
-    # Trọng số của lớp luật tỉ lệ với lượng bằng chứng nó thực sự tìm được.
-    #
-    # Lý do: công thức cố định 0.55*ml + 0.45*rule coi "luật không tìm thấy gì"
-    # là bằng chứng cho sự an toàn. Điều đó sai. Bộ luật chỉ biết nhận diện
-    # hành vi lừa đảo (link, OTP, giục tiền); với tin giả thuần nội dung — kiểu
-    # "gạo nhựa", "sắp đổi tiền" — nó luôn chấm 0 vì không có gì để bắt.
-    # Hệ quả của công thức cũ: dù ML có chắc chắn 100% thì điểm cuối cũng không
-    # vượt nổi 55, tức không bao giờ chạm mức nguy hiểm. Đó là trần cứng, không
-    # phải kết luận.
+    rag_matches = rag_engine.retrieve(masked)
+    query_intent = rag_engine.classify_query_intent(masked)
+
+    # 1. Hợp nhất Luật + Học máy theo trọng số động
     rule_weight = W_RULES * min(1.0, rule_score / RULES_FULL_VOICE)
-    base_score = (1 - rule_weight) * ml_fake_score + rule_weight * rule_score
+    base_score = (1.0 - rule_weight) * ml_fake_score + rule_weight * rule_score
 
-    # Bằng chứng âm trừ thẳng vào điểm cuối, nên nó gỡ được cả những ca mà lớp
-    # ML đoán sai. Tin nhắn ngân hàng thật cần đường này để tự minh oan.
+    # 2. Tích hợp bằng chứng từ Kho tri thức chính thống (RAG) có xét ngữ cảnh
+    rag_flagged_fake = False
+    if rag_matches:
+        top_rag = rag_matches[0]
+        if (
+            top_rag.similarity >= rag_strong_sim
+            and top_rag.category in ("tin_gia_da_bac_bo", "canh_bao_lua_dao")
+            and query_intent != rag_engine.INTENT_REPORTING
+            and safe_score < 20
+        ):
+            rag_flagged_fake = True
+            rag_boost = rag_max_boost * min(1.0, top_rag.similarity / 0.65)
+            base_score = min(100.0, max(base_score, float(threshold_suspect + 4)) + rag_boost * 0.65)
+        elif (
+            top_rag.similarity >= rag_strong_sim
+            and top_rag.category == "thong_tin_chinh_thong"
+            and not has_bait
+        ):
+            base_score -= min(12.0, 18.0 * top_rag.similarity)
+
+    # Nếu văn bản là bản tin báo chí / khuyến cáo chính thống và không hề có mồi nhử lừa đảo,
+    # giảm bớt hiện tượng lớp học máy bắt nhầm từ khóa nhạy cảm ("công an", "lừa đảo", "ung thư").
+    if query_intent == rag_engine.INTENT_REPORTING and not has_bait:
+        base_score *= 0.45
+
+    # 3. Trừ bằng chứng âm (tin nhắn ngân hàng hợp lệ tự minh oan)
     base_score -= W_SAFE * safe_score
 
-    # Luật thấy nhiều dấu hiệu dụ dỗ nhưng ML lại nói "thật" → nghi ngờ ML
-    conflict = rule_score >= 45 and ml_result["proba_fake"] < 0.4 and safe_score < 20
-    need_llm = force_llm or (not ml_result["is_certain"]) or conflict
+    # 4. Quyết định gọi LLM phân tích sâu
+    conflict = (
+        (rule_score >= 45 and ml_result["proba_fake"] < 0.4 and safe_score < 20)
+        or (rag_flagged_fake and ml_result["proba_fake"] < 0.45)
+    )
+    need_llm = force_llm or (not ml_result["is_certain"]) or conflict or bool(rag_matches)
 
     llm_result = None
     llm_used = False
@@ -128,15 +159,16 @@ def check(text: str, force_llm: bool = False) -> Verdict:
             ml_label=ml_result["label"],
             ml_confidence=ml_result["confidence"],
             rule_signals=[s.label for s in rules_result["signals"]],
+            rag_matches=rag_matches,
+            elderly_mode=use_elderly,
         )
         llm_used = llm_result.get("ok", False)
 
     disagreement = conflict
-    if llm_used:
+    if llm_used and llm_result:
         llm_score = {"lua_dao": 85, "dang_ngo": 55, "binh_thuong": 15}[
             llm_result["danh_gia"]
         ]
-        # LLM chiếm 40% khi nó có mặt, phần còn lại chia lại cho ML và luật
         base_score = 0.60 * base_score + 0.40 * llm_score
 
         llm_says_fake = llm_result["danh_gia"] == "lua_dao"
@@ -145,8 +177,31 @@ def check(text: str, force_llm: bool = False) -> Verdict:
             disagreement = True
 
     score = int(max(0, min(100, round(base_score))))
-    level = _level_from_score(score)
+    level = _level_from_score(score, threshold_danger, threshold_suspect)
     risk_stars = max(1, min(5, 1 + score // 20))
+
+    if llm_used and llm_result:
+        explanation = {
+            "ly_do": llm_result.get("ly_do", ""),
+            "loi_khuyen": llm_result.get("loi_khuyen", ""),
+            "cited_sources": llm_result.get("cited_sources", []),
+            "provider": llm_result.get("provider", "llm"),
+            "is_offline_fallback": False,
+        }
+    else:
+        explanation = llm_engine.build_offline_explanation(
+            level=level,
+            signals=rules_result["signals"],
+            safe_signals=rules_result.get("safe_signals", []),
+            rag_matches=rag_matches,
+            elderly_mode=use_elderly,
+        )
+
+    ocr_low_conf = bool(
+        input_source == "image_ocr"
+        and ocr_confidence is not None
+        and ocr_confidence < ocr_min_conf
+    )
 
     return Verdict(
         level=level,
@@ -158,5 +213,10 @@ def check(text: str, force_llm: bool = False) -> Verdict:
         llm=llm_result,
         llm_used=llm_used,
         disagreement=disagreement,
-        binary_label=0 if score >= THRESHOLD_SUSPECT else 1,
+        binary_label=0 if score >= threshold_suspect else 1,
+        rag_matches=rag_matches,
+        query_intent=query_intent,
+        explanation=explanation,
+        input_source=input_source,
+        ocr_low_confidence=ocr_low_conf,
     )

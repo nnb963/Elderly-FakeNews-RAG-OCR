@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import TYPE_CHECKING
 
 import requests
@@ -31,6 +32,14 @@ OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
 MODEL_NAME = os.getenv("OLLAMA_MODEL", "gemma:7b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "45"))
+CONNECT_TIMEOUT = 0.6
+CIRCUIT_COOLDOWN_SEC = 15.0
+_ollama_down_until: float = 0.0
+
+
+def reset_circuit_breaker() -> None:
+    global _ollama_down_until
+    _ollama_down_until = 0.0
 
 
 def _build_system_prompt(elderly_mode: bool, pronoun: str = "Bác") -> str:
@@ -258,6 +267,10 @@ def analyze_news(
     )
 
     provider = _active_provider()
+    global _ollama_down_until
+    if provider == "ollama" and time.monotonic() < _ollama_down_until:
+        return _failed("Không kết nối được máy chủ LLM cục bộ (Ollama đang tạm ngắt mạch 15s).")
+
     try:
         if provider == "gemini":
             api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -270,7 +283,7 @@ def analyze_news(
                     "responseMimeType": "application/json",
                 },
             }
-            response = requests.post(url, json=payload, timeout=TIMEOUT)
+            response = requests.post(url, json=payload, timeout=(3.0, TIMEOUT))
             response.raise_for_status()
             candidates = response.json().get("candidates", [])
             content = candidates[0]["content"]["parts"][0]["text"]
@@ -286,12 +299,15 @@ def analyze_news(
             "format": "json",
             "options": {"temperature": 0.0},
         }
-        response = requests.post(OLLAMA_URL, json=payload, timeout=TIMEOUT)
+        response = requests.post(OLLAMA_URL, json=payload, timeout=(CONNECT_TIMEOUT, TIMEOUT))
         response.raise_for_status()
+        _ollama_down_until = 0.0
         content = response.json()["message"]["content"]
         return _parse_llm_json(content, cited_sources, f"ollama ({MODEL_NAME})")
 
-    except requests.exceptions.ConnectionError:
+    except (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout):
+        if provider == "ollama":
+            _ollama_down_until = time.monotonic() + CIRCUIT_COOLDOWN_SEC
         return _failed("Không kết nối được máy chủ LLM cục bộ (Ollama).")
     except requests.exceptions.Timeout:
         return _failed(f"LLM không phản hồi trong {TIMEOUT} giây.")
