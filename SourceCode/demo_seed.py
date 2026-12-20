@@ -110,17 +110,19 @@ def seed(n: int) -> pd.DataFrame:
         rows.append({
             "timestamp": ts.strftime("%Y-%m-%d %H:%M:%S"),
             "text_hash": text_hash(v.masked_text),
+            "input_source": random.choice(["text", "text", "image_ocr"]),
             "masked_text": v.masked_text[:300],
             "risk_score": v.score,
             "level": v.level,
             "rule_score": v.rules["score"],
             "rule_signals": "|".join(s.id for s in v.rules["signals"]),
+            "rag_hits": "|".join(m.id for m in v.rag_matches),
             "ml_label": v.ml["label"],
             "ml_confidence": f"{v.ml['confidence']:.3f}",
             "llm_used": int(v.llm_used),
             "disagreement": int(v.disagreement),
             "final_label": final_label,
-            "latency_ms": random.randint(45, 260),
+            "latency_ms": random.randint(45, 220),
             "feedback": feedback,
         })
 

@@ -1,28 +1,36 @@
 """
-app.py — Giao diện kiểm tra tin nhắn / tin tức đáng ngờ
+app.py — Hệ thống nhận diện tin giả & lừa đảo cho người lớn tuổi (OCR + RAG + ML/Luật + LLM)
 
-Luồng: nhập văn bản → che thông tin cá nhân → luật + ML (+ LLM khi cần)
-→ hiện kết luận, bôi đậm đoạn chữ gây nghi ngờ → nhận phản hồi.
+Luồng xử lý:
+  Ảnh chụp màn hình / Văn bản → OCR (có xem & sửa lại) → Che thông tin cá nhân (PII)
+  → 4 lớp độc lập (Bộ luật hai chiều + Học máy TF-IDF + Đối chiếu RAG chính thống + LLM)
+  → Kết luận 3 mức + Đọc to giọng nói tiếng Việt + Phản hồi có Hoàn tác & Kiểm duyệt HITL.
 """
 
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import os
 import random
 import time
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
+from audit_logger import LOG_FILE, log_check, log_feedback
+import feedback_queue
+import generate_demo_images
 import llm_engine
 import ml_model
+import ocr_engine
+import rag_engine
 import rules_engine
+import system_config
 import verdict as verdict_engine
-from audit_logger import LOG_FILE, log_check, log_feedback
 
-# Thu thập RSS là tính năng phụ trong thanh bên. Thiếu feedparser thì tắt
-# riêng phần đó, không được làm sập cả ứng dụng.
 try:
     from data_collector import RSS_SOURCES, collect_news
 
@@ -31,254 +39,267 @@ except ImportError:
     RSS_SOURCES, collect_news, COLLECTOR_READY = [], None, False
 
 st.set_page_config(
-    page_title="Soi tin — kiểm tra tin nhắn đáng ngờ",
-    page_icon="🔎",
+    page_title="Soi Tin An Tâm — Nhận diện tin giả cho Người lớn tuổi",
+    page_icon="🛡️",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
 
-# ── Giao diện ────────────────────────────────────────────────────────────────
-CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;800&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block');
-
-:root {
-  --ink:      #17202E;
-  --ink-soft: #5A6678;
-  --paper:    #EEF1F5;
-  --panel:    #FFFFFF;
-  --line:     #DCE1E8;
-  --stamp:    #B3261E;
-  --stamp-bg: #FDECEA;
-  --amber:    #A05E0B;
-  --amber-bg: #FDF3E0;
-  --verify:   #10654A;
-  --verify-bg:#E6F3EE;
-  --indigo:   #2B3F8C;
-}
-
-html, body, .stApp { font-family: 'Be Vietnam Pro', system-ui, sans-serif; }
-
-[data-testid="stIconMaterial"],
-span.material-symbols-rounded,
-span.material-icons,
-[class*="material-symbols"] {
-  font-family: 'Material Symbols Rounded', 'Material Icons' !important;
-  font-weight: normal; font-style: normal; letter-spacing: normal;
-  text-transform: none; white-space: nowrap; direction: ltr;
-  -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga';
-  -webkit-font-smoothing: antialiased;
-}
-
-.stApp { background: var(--paper); color: var(--ink); color-scheme: light; }
-.stApp p, .stApp span, .stApp li, .stApp td, .stApp th,
-.stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
-[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *,
-[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *,
-[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * {
-  color: var(--ink);
-}
-[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] * { color: var(--ink-soft); }
-[data-testid="stSidebar"] { background: var(--panel); border-right: 1px solid var(--line); }
-[data-testid="stSidebar"] * { color: var(--ink); }
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * { color: var(--ink-soft); }
-[data-testid="stHeader"] { background: transparent; }
-
-.masthead, .masthead * { color: #fff; }
-.masthead p { color: #B9C3D2; }
-.block-container { padding-top: 1.6rem; padding-bottom: 4rem; max-width: 760px; }
-#MainMenu, footer { visibility: hidden; }
-
-/* Đầu trang */
-.masthead {
-  background: var(--ink); color: #fff; border-radius: 14px;
-  padding: 26px 28px 24px; margin-bottom: 20px;
-}
-.masthead h1 {
-  font-size: 30px; font-weight: 800; letter-spacing: -0.4px;
-  margin: 0 0 8px; line-height: 1.2; color: #fff;
-}
-.masthead p { margin: 0; font-size: 15px; line-height: 1.6; color: #B9C3D2; max-width: 52ch; }
-.masthead .rule { height: 3px; width: 44px; background: #4E6CD8; border-radius: 2px; margin-bottom: 18px; }
-
-/* Ô nhập */
-.stTextArea textarea {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  font-size: 16px; line-height: 1.65; color: var(--ink); padding: 16px 18px;
-}
-.stTextArea textarea:focus { border-color: var(--indigo); box-shadow: 0 0 0 3px rgba(43,63,140,.14); }
-
-/* Nút */
-.stButton > button {
-  border-radius: 10px; font-weight: 600; font-size: 15px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink);
-  padding: 9px 16px; transition: border-color .15s, background .15s;
-}
-.stButton > button:hover { border-color: var(--ink-soft); color: var(--ink); background: #fff; }
-.stButton > button:focus-visible { outline: 3px solid rgba(43,63,140,.35); outline-offset: 2px; }
-.stButton > button[kind="primary"] {
-  background: var(--indigo); border-color: var(--indigo); color: #fff; font-size: 16px; padding: 12px 16px;
-}
-.stButton > button[kind="primary"]:hover { background: #22337A; border-color: #22337A; color: #fff; }
-.stButton > button * { color: inherit !important; }
-
-.hint { font-size: 13px; color: var(--ink-soft); margin: 14px 0 6px; }
-
-/* Bảng kết quả */
-.verdict { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-top: 8px; }
-.verdict-band { padding: 20px 24px 18px; border-bottom: 1px solid var(--line); }
-.band-nguy_hiem  { background: var(--stamp-bg);  border-left: 6px solid var(--stamp); }
-.band-dang_ngo   { background: var(--amber-bg);  border-left: 6px solid var(--amber); }
-.band-binh_thuong{ background: var(--verify-bg); border-left: 6px solid var(--verify); }
-.verdict-title { font-size: 21px; font-weight: 800; letter-spacing: -0.2px; margin: 0 0 6px; }
-.t-nguy_hiem { color: var(--stamp); } .t-dang_ngo { color: var(--amber); } .t-binh_thuong { color: var(--verify); }
-.verdict-sub { font-size: 14.5px; line-height: 1.6; color: var(--ink) !important; margin: 0; opacity: .85; }
-.t-nguy_hiem { color: var(--stamp) !important; } .t-dang_ngo { color: var(--amber) !important; } .t-binh_thuong { color: var(--verify) !important; }
-
-.meter { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.meter-bars { display: flex; gap: 4px; }
-.meter-bars i { width: 30px; height: 7px; border-radius: 3px; background: #D5DAE2; display: block; }
-.meter-bars i.on-nguy_hiem { background: var(--stamp); }
-.meter-bars i.on-dang_ngo  { background: var(--amber); }
-.meter-bars i.on-binh_thuong { background: var(--verify); }
-.meter-num { font-size: 13px; font-weight: 600; color: var(--ink-soft); }
-
-.verdict-body { padding: 22px 24px 24px; }
-.sec { font-size: 12.5px; font-weight: 600; color: var(--ink-soft); margin: 0 0 10px; }
-.sec + .sec-gap { margin-top: 22px; }
-
-/* Bong bóng tin nhắn */
-.bubble {
-  background: #F4F6F9; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px;
-  padding: 15px 17px; font-size: 15px; line-height: 1.75; color: var(--ink);
-  white-space: pre-wrap; word-break: break-word; max-width: 100%;
-}
-.bubble mark {
-  background: #FFE9A8; color: #4A3608; padding: 1px 2px; border-radius: 3px;
-  box-shadow: inset 0 -2px 0 #E3B33A;
-}
-.bubble .masked { background: #E3E8F0; color: var(--ink-soft); border-radius: 3px; padding: 1px 4px; font-size: 13px; }
-
-/* Danh sách dấu hiệu */
-.signals { list-style: none; padding: 0; margin: 0; }
-.signals li { padding: 11px 0; border-top: 1px solid #EDF0F4; }
-.signals li:first-child { border-top: none; padding-top: 0; }
-.sig-name { font-size: 15px; font-weight: 600; color: var(--ink); }
-.sig-why  { font-size: 13.5px; line-height: 1.6; color: var(--ink-soft); margin-top: 3px; }
-.sig-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 9px; vertical-align: 2px; }
-.dot-bait { background: var(--stamp); } .dot-context { background: #B9BFC9; }
-.dot-safe { background: var(--verify); }
-
-.note { border: 1px dashed var(--line); border-radius: 10px; padding: 14px 16px; font-size: 13.5px; line-height: 1.65; color: var(--ink-soft); }
-.note strong { color: var(--ink); font-weight: 600; }
-.note-warn { border-color: #E0B65A; background: #FEFAF0; }
-
-.stats { margin: 2px 0 6px; }
-.statrow { display: flex; justify-content: space-between; align-items: baseline;
-           gap: 10px; padding: 7px 0; border-top: 1px solid #EDF0F4; }
-.statrow:first-child { border-top: none; }
-.statlabel { font-size: 13px; color: var(--ink-soft); }
-.statval { font-size: 16px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-.disclaimer { font-size: 12.5px; line-height: 1.6; color: var(--ink-soft); margin-top: 18px; }
-</style>
-"""
-st.markdown(CSS, unsafe_allow_html=True)
-
+cfg_now = system_config.load_config()
 
 # ── Trạng thái phiên ─────────────────────────────────────────────────────────
 for key, default in [
     ("verdict", None),
     ("feedback_done", False),
+    ("last_feedback_id", ""),
     ("input_text", ""),
+    ("ocr_text", ""),
+    ("ocr_meta", None),
+    ("last_upload_sha", ""),
     ("latency_ms", 0),
+    ("elderly_mode", bool(cfg_now.get("elderly_mode_default", True))),
+    ("font_level", "Lớn"),
 ]:
     st.session_state.setdefault(key, default)
 
+FONT_MAP = {
+    "Thường": 16,
+    "Lớn": int(cfg_now.get("elderly_font_px", 21)),
+    "Rất lớn": 25,
+}
+base_px = FONT_MAP.get(st.session_state.font_level, 21) if st.session_state.elderly_mode else 16
+title_px = base_px + 7
+
+# ── Giao diện tương phản cao cho Người lớn tuổi ──────────────────────────────
+CSS = f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap');
+
+:root {{
+  --ink:       #121A26;
+  --ink-soft:  #445063;
+  --paper:     #EEF2F6;
+  --panel:     #FFFFFF;
+  --line:      #CBD3DF;
+  --stamp:     #A81E17;
+  --stamp-bg:  #FDEAE8;
+  --amber:     #8F5106;
+  --amber-bg:  #FEF3DC;
+  --verify:    #0C5E44;
+  --verify-bg: #E3F4ED;
+  --indigo:    #1F3685;
+  --base-px:   {base_px}px;
+  --title-px:  {title_px}px;
+}}
+
+html, body, .stApp {{
+  font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: light;
+}}
+
+.block-container {{ padding-top: 1.4rem; padding-bottom: 4rem; max-width: 820px; }}
+#MainMenu, footer {{ visibility: hidden; }}
+
+.masthead {{
+  background: #142033; color: #fff; border-radius: 16px;
+  padding: 24px 28px 22px; margin-bottom: 16px;
+}}
+.masthead h1 {{
+  font-size: calc(var(--base-px) + 9px); font-weight: 800;
+  margin: 0 0 10px; line-height: 1.25; color: #fff !important;
+}}
+.masthead p {{
+  margin: 0; font-size: var(--base-px); line-height: 1.6;
+  color: #D7E0EC !important;
+}}
+.masthead .rule {{
+  height: 4px; width: 52px; background: #5B82F6; border-radius: 2px; margin-bottom: 14px;
+}}
+
+.stTextArea textarea {{
+  background: var(--panel) !important; border: 2px solid var(--line) !important;
+  border-radius: 12px !important; font-size: var(--base-px) !important;
+  line-height: 1.65 !important; color: var(--ink) !important; padding: 14px 16px !important;
+}}
+.stTextArea textarea:focus {{
+  border-color: var(--indigo) !important; box-shadow: 0 0 0 3px rgba(31,54,133,.16) !important;
+}}
+
+.stButton > button {{
+  border-radius: 11px; font-weight: 600; font-size: calc(var(--base-px) - 2px);
+  border: 1.5px solid var(--line); background: var(--panel); color: var(--ink);
+  padding: 10px 14px; min-height: 46px;
+}}
+.stButton > button[kind="primary"] {{
+  background: var(--indigo); border-color: var(--indigo); color: #fff !important;
+  font-size: var(--base-px); font-weight: 700; padding: 13px 18px; min-height: 54px;
+}}
+.stButton > button[kind="primary"] * {{ color: #fff !important; }}
+
+.verdict {{
+  background: var(--panel); border: 2px solid var(--line);
+  border-radius: 16px; overflow: hidden; margin-top: 12px;
+}}
+.verdict-band {{ padding: 22px 24px 18px; border-bottom: 1.5px solid var(--line); }}
+.band-nguy_hiem   {{ background: var(--stamp-bg);  border-left: 8px solid var(--stamp); }}
+.band-dang_ngo    {{ background: var(--amber-bg);  border-left: 8px solid var(--amber); }}
+.band-binh_thuong {{ background: var(--verify-bg); border-left: 8px solid var(--verify); }}
+.verdict-title {{ font-size: var(--title-px); font-weight: 800; margin: 0 0 8px; line-height: 1.3; }}
+.t-nguy_hiem {{ color: var(--stamp) !important; }}
+.t-dang_ngo {{ color: var(--amber) !important; }}
+.t-binh_thuong {{ color: var(--verify) !important; }}
+.verdict-sub {{ font-size: var(--base-px); line-height: 1.6; color: var(--ink) !important; margin: 0; }}
+
+.meter {{ display: flex; align-items: center; gap: 12px; margin-top: 14px; }}
+.meter-bars {{ display: flex; gap: 5px; }}
+.meter-bars i {{ width: 34px; height: 9px; border-radius: 4px; background: #CFD6E0; display: block; }}
+.meter-bars i.on-nguy_hiem {{ background: var(--stamp); }}
+.meter-bars i.on-dang_ngo  {{ background: var(--amber); }}
+.meter-bars i.on-binh_thuong {{ background: var(--verify); }}
+.meter-num {{ font-size: calc(var(--base-px) - 2px); font-weight: 700; color: var(--ink-soft); }}
+
+.verdict-body {{ padding: 22px 24px 24px; }}
+.sec {{
+  font-size: calc(var(--base-px) - 2px); font-weight: 700;
+  color: var(--indigo); margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.3px;
+}}
+.sec-gap {{ margin-top: 24px; }}
+
+.advice-card {{
+  background: #F7F9FC; border: 2px solid #C8D4EA; border-radius: 14px;
+  padding: 16px 18px; font-size: var(--base-px); line-height: 1.7; color: var(--ink);
+}}
+.advice-card strong {{ color: var(--indigo); }}
+
+.rag-card {{
+  background: #F4FAF7; border: 1.5px solid #B7DEC9; border-radius: 12px;
+  padding: 14px 16px; margin-bottom: 10px; font-size: calc(var(--base-px) - 1px); line-height: 1.65;
+}}
+.rag-card-warn {{
+  background: #FFF7F5; border-color: #EBBDB9;
+}}
+.rag-source {{
+  font-weight: 700; color: var(--ink); display: flex; justify-content: space-between;
+  flex-wrap: wrap; gap: 6px; margin-bottom: 4px;
+}}
+.rag-link {{ color: var(--indigo) !important; font-weight: 700; text-decoration: underline; }}
+
+.bubble {{
+  background: #F4F6F9; border: 1.5px solid var(--line); border-radius: 14px;
+  padding: 16px 18px; font-size: var(--base-px); line-height: 1.75; color: var(--ink);
+  white-space: pre-wrap; word-break: break-word;
+}}
+.bubble mark {{
+  background: #FFE58F; color: #3B2900; padding: 2px 4px; border-radius: 4px; font-weight: 600;
+}}
+.bubble .masked {{
+  background: #DFE5EF; color: var(--ink-soft); border-radius: 4px; padding: 1px 5px;
+}}
+
+.signals {{ list-style: none; padding: 0; margin: 0; }}
+.signals li {{ padding: 12px 0; border-top: 1px solid #E8ECF2; }}
+.signals li:first-child {{ border-top: none; padding-top: 0; }}
+.sig-name {{ font-size: var(--base-px); font-weight: 700; color: var(--ink); }}
+.sig-why  {{ font-size: calc(var(--base-px) - 2px); line-height: 1.6; color: var(--ink-soft); margin-top: 4px; }}
+.sig-dot {{ display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 10px; }}
+.dot-bait {{ background: var(--stamp); }} .dot-context {{ background: #8B95A5; }} .dot-safe {{ background: var(--verify); }}
+
+.note-warn {{
+  border: 2px solid #E0A83B; background: #FFF9E6; border-radius: 12px;
+  padding: 14px 16px; font-size: calc(var(--base-px) - 1px); line-height: 1.65; color: var(--ink);
+}}
+.stats {{ margin: 4px 0; }}
+.statrow {{ display: flex; justify-content: space-between; padding: 6px 0; border-top: 1px solid #EDF0F4; }}
+.statrow:first-child {{ border-top: none; }}
+.statlabel {{ font-size: 13.5px; color: var(--ink-soft); }}
+.statval {{ font-size: 15.5px; font-weight: 700; color: var(--ink); }}
+.disclaimer {{ font-size: 13.5px; line-height: 1.6; color: var(--ink-soft); margin-top: 18px; }}
+</style>
+"""
+st.markdown(CSS, unsafe_allow_html=True)
+
 
 SAMPLE_POOL: dict[str, list[str]] = {
+    "Lừa đảo người cao tuổi": [
+        "Cơ quan Bảo hiểm xã hội thông báo: Sổ lương hưu và thẻ BHYT của bác chưa đồng bộ CCCD. "
+        "Đề nghị kết bạn Zalo cán bộ hỗ trợ để cập nhật ngay tại http://bhxh-hotro.top tránh bị tạm dừng chi trả lương hưu.",
+        "Tin vui cho các bác cao tuổi bị tiểu đường lâu năm: Bài thuốc bí truyền từ lá rừng giúp chữa khỏi dứt điểm tiểu đường "
+        "chỉ sau 1 liệu trình, bỏ hẳn thuốc tây và insulin, hiệu quả 100% không cần đến bệnh viện.",
+        "Mẹ ơi con đây, điện thoại con bị hỏng nên mượn máy bạn nhắn. Con đang cấp cứu trong bệnh viện cần gấp 15 triệu đóng viện phí, "
+        "mẹ chuyển khoản gấp giúp con nhé, mẹ đừng gọi lại số này.",
+        "Chương trình tri ân Hội Người Cao Tuổi: Chúc mừng bác được tặng 1 hộp sữa non xương khớp và máy đo huyết áp miễn phí. "
+        "Bác vui lòng chuyển khoản ngay phí hồ sơ 450.000đ trong hôm nay để nhận quà.",
+    ],
     "Lừa đảo mạo danh": [
-        "CỤC ĐƯỜNG BỘ thông báo: Phương tiện của ông/bà có biên bản phạt nguội quá hạn "
-        "thanh toán. Nếu không nộp phạt trước 24h sẽ bị phong tỏa tài khoản ngân hàng. "
-        "Tra cứu tại: http://phatnguoi-canhsat.gov-vn.info",
-
+        "CỤC ĐƯỜNG BỘ thông báo: Phương tiện của ông/bà có biên bản phạt nguội quá hạn thanh toán. "
+        "Nếu không nộp phạt trước 24h sẽ bị phong tỏa tài khoản ngân hàng. Tra cứu tại: http://phatnguoi-canhsat.gov-vn.info",
         "TÒA ÁN NHÂN DÂN thông báo: Số CCCD của bạn liên quan đến một đường dây rửa tiền. "
-        "Yêu cầu truy cập http://xacminh-bocongan.top khai báo số dư tài khoản để chứng minh "
-        "vô tội. Không được tiết lộ với bất kỳ ai, kể cả người thân.",
-
-        "ĐIỆN LỰC VIỆT NAM: Hóa đơn tiền điện tháng này của quý khách đã quá hạn. Điện sẽ bị "
-        "cắt sau 2 giờ nếu không thanh toán. Nộp tiền ngay tại: http://evn-thanhtoan.online",
-
-        "Ngan hang thong bao: Tai khoan cua quy khach phat sinh giao dich bat thuong. Neu khong "
-        "phai ban thuc hien, vui long dang nhap tai http://vietcombank-online.cc de khoa the va "
-        "cung cap ma OTP cho tong dai xac thuc.",
-
-        "Mẹ ơi con đây, con bị mất điện thoại nên dùng số mới. Con cần gấp 15 triệu đóng viện phí "
-        "cho bạn con bị tai nạn, mẹ chuyển giúp con rồi mai con gửi lại nhé. Mẹ đừng gọi lại vì "
-        "con đang trong bệnh viện không nghe máy được.",
+        "Yêu cầu truy cập http://xacminh-bocongan.top khai báo số dư tài khoản để chứng minh vô tội. Không được tiết lộ với bất kỳ ai, kể cả người thân.",
+        "ĐIỆN LỰC VIỆT NAM: Hóa đơn tiền điện tháng này của quý khách đã quá hạn. Điện sẽ bị cắt sau 2 giờ nếu không thanh toán. "
+        "Nộp tiền ngay tại: http://evn-thanhtoan.online",
     ],
-    "Mồi chài kiếm tiền": [
-        "CHÚC MỪNG!!! Bạn là khách hàng may mắn trúng thưởng 1 xe SH và 50 triệu đồng. "
-        "Vui lòng đóng phí hồ sơ 1.850.000đ trong hôm nay để nhận giải. Bấm: http://qua-tang.top/nhan",
-
-        "Tuyển cộng tác viên chốt đơn tại nhà, không cần kinh nghiệm, thu nhập 800k-1.5tr/ngày. "
-        "Chỉ cần ứng trước tiền đơn hàng, hệ thống hoàn lại vốn kèm hoa hồng 15% ngay trong ngày. "
-        "Đăng ký gấp, chỉ còn 5 suất: https://cutt.ly/vieclam-online",
-
-        "Chào bạn, mình đang tham gia một nhóm phân tích thị trường có chuyên gia hướng dẫn. "
-        "Lợi nhuận tháng vừa rồi khoảng 18%, khá ổn định. Nếu bạn quan tâm mình gửi link nhóm, "
-        "vào xem thử không mất gì cả.",
-
-        "Ưu đãi cuối cùng hôm nay: nạp 500k nhận ngay 1.500k vào ví. Số lượng có hạn, "
-        "bấm vào đây để kích hoạt: http://nap-uu-dai.xyz",
-    ],
-    "Tin giả kiểu báo chí": [
+    "Tin giả sức khỏe & chính sách": [
         "Một nhóm nghiên cứu vừa công bố kết quả cho thấy nước chanh pha mật ong uống lúc bụng đói "
-        "có khả năng tiêu diệt tế bào ung thư hiệu quả hơn hóa trị nhiều lần. Kết quả được ghi nhận "
-        "trên hơn một nghìn bệnh nhân trong ba năm theo dõi.",
-
-        "Nguồn tin từ giới đầu tư cho biết Ngân hàng Nhà nước đang chuẩn bị phương án đổi tiền trong "
-        "quý tới, các mệnh giá lớn sẽ bị thu hồi. Người dân được khuyên nên chuyển sang giữ vàng hoặc "
-        "ngoại tệ trước thời điểm này.",
-
-        "Cơ quan chức năng được cho là vừa phát hiện lô gạo làm từ nhựa tái chế trộn lẫn gạo thường tại "
-        "nhiều chợ dân sinh. Người mua có thể nhận biết bằng cách thả hạt vào nước, hạt nổi lên là hàng giả.",
-
-        "Một dự thảo đang được lan truyền với nội dung đánh thuế 20% phần tiền gửi tiết kiệm vượt 500 "
-        "triệu đồng, áp dụng từ đầu năm sau. Mục tiêu được nêu là điều tiết dòng vốn nhàn rỗi trong dân cư.",
+        "có khả năng tiêu diệt tế bào ung thư hiệu quả hơn hóa trị nhiều lần.",
+        "Nguồn tin từ giới đầu tư cho biết Ngân hàng Nhà nước đang chuẩn bị phương án đổi tiền trong quý tới, "
+        "các mệnh giá lớn sẽ bị thu hồi. Người dân được khuyên nên chuyển sang giữ vàng.",
+        "Một dự thảo đang được lan truyền với nội dung đánh thuế 20% phần tiền gửi tiết kiệm vượt 500 triệu đồng từ đầu năm sau.",
     ],
     "Tin nhắn thật": [
         "Ma OTP cua Quy khach la 839201 de thuc hien giao dich Chuyen tien. Ma co hieu luc trong 60s. "
         "VI BAO MAT, TUYET DOI KHONG CUNG CAP MA OTP CHO BAT KY AI.",
-
-        "TK 0071xxx: +5,000,000VND luc 14:22. So du kha dung 12,480,000VND. Noi dung: LUONG THANG 9.",
-
-        "Nhà trường thông báo: Buổi họp phụ huynh lớp 7A tổ chức lúc 8h sáng Chủ nhật tại phòng học "
-        "của lớp. Kính mời quý phụ huynh sắp xếp tham dự.",
-
-        "Thông báo cắt nước: Khu vực phường sẽ tạm ngừng cấp nước từ 22h đêm nay đến 5h sáng mai "
-        "để sửa chữa đường ống.",
+        "Trạm Y tế phường thông báo: Kính mời các bác từ 60 tuổi trở lên đến Trạm Y tế khám sức khỏe định kỳ miễn phí vào 7h30 sáng thứ Năm. "
+        "Các bác nhớ mang theo thẻ BHYT.",
     ],
-    "Tin báo thật": [
-        "Bộ Y tế khuyến cáo người dân tiêm vắc xin phòng cúm mùa trước mùa đông xuân. Theo đại diện "
-        "Cục Y tế dự phòng, các cơ sở tiêm chủng đã chuẩn bị đủ vắc xin.",
-
-        "Công an TP.HCM vừa khởi tố 12 đối tượng trong đường dây lừa đảo chiếm đoạt tài sản qua mạng. "
-        "Theo cơ quan điều tra, nhóm này mạo danh cán bộ tòa án để buộc nạn nhân chuyển tiền.",
-
-        "Cục An toàn thông tin khuyến cáo người dân cảnh giác với các tin nhắn yêu cầu cung cấp mã OTP "
-        "hoặc truy cập đường dẫn lạ. Cơ quan chức năng và ngân hàng không bao giờ yêu cầu khách hàng "
-        "cung cấp mã OTP qua tin nhắn.",
-
-        "Theo VnExpress (https://vnexpress.net/kinh-doanh), chỉ số giá tiêu dùng tháng 8 tăng 0,2% "
-        "so với tháng trước. Nhóm hàng ăn và dịch vụ ăn uống đóng góp nhiều nhất vào mức tăng này.",
+    "Tin báo chính thống": [
+        "Bảo hiểm xã hội Việt Nam (https://baohiemxahoi.gov.vn) khuyến cáo người dân cảnh giác: Cơ quan BHXH không bao giờ yêu cầu "
+        "người hưởng lương hưu kết bạn Zalo cá nhân hay bấm link lạ để cập nhật VssID.",
+        "Công an TP.HCM vừa khởi tố 12 đối tượng trong đường dây lừa đảo chiếm đoạt tài sản qua mạng mạo danh cán bộ tòa án.",
     ],
 }
 
+DEMO_IMAGE_LABELS = [
+    ("01_scam_bhxh_luong_huu.png", "Ảnh 1: Giả BHXH lương hưu"),
+    ("02_tin_gia_thuoc_tieu_duong.png", "Ảnh 2: Thuốc chữa tiểu đường"),
+    ("03_sms_otp_ngan_hang_that.png", "Ảnh 3: OTP ngân hàng thật"),
+    ("04_scam_mao_danh_con_chau.png", "Ảnh 4: Giả con cháu cấp cứu"),
+]
 
-def _use_sample(key: str):
-    """Mỗi lần bấm lấy một mẫu khác trong nhóm, tránh bấm mãi ra một câu."""
+
+def _ensure_demo_images() -> str:
+    demo_dir = generate_demo_images.DEFAULT_OUT_DIR
+    if not os.path.isdir(demo_dir) or len(os.listdir(demo_dir)) < 4:
+        generate_demo_images.generate_demo_images(demo_dir)
+    return demo_dir
+
+
+def _load_demo_image(filename: str) -> None:
+    demo_dir = _ensure_demo_images()
+    full_path = os.path.join(demo_dir, filename)
+    if not os.path.exists(full_path):
+        return
+    with open(full_path, "rb") as f:
+        raw_bytes = f.read()
+    res = ocr_engine.extract_text_from_image(raw_bytes)
+    st.session_state.ocr_text = res.text
+    st.session_state.ocr_meta = {
+        "ok": res.ok,
+        "confidence": res.confidence,
+        "engine": res.engine,
+        "low_confidence": res.low_confidence,
+        "warnings": res.warnings,
+        "error": res.error,
+        "label": filename,
+        "image_bytes": raw_bytes,
+    }
+    st.session_state.verdict = None
+    st.session_state.feedback_done = False
+    st.session_state.last_feedback_id = ""
+
+
+def _use_sample(key: str) -> None:
     pool = SAMPLE_POOL[key]
     used = st.session_state.setdefault("used_samples", {})
     choices = [t for t in pool if t != used.get(key)] or pool
@@ -287,16 +308,46 @@ def _use_sample(key: str):
     st.session_state.input_text = picked
     st.session_state.verdict = None
     st.session_state.feedback_done = False
+    st.session_state.last_feedback_id = ""
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+def _run_verdict_check(content: str, force_llm: bool, input_source: str, ocr_conf: float | None = None) -> None:
+    st.session_state.feedback_done = False
+    st.session_state.last_feedback_id = ""
+    t0 = time.perf_counter()
+    v = verdict_engine.check(
+        content,
+        force_llm=force_llm,
+        input_source=input_source,
+        ocr_confidence=ocr_conf,
+        elderly_mode=st.session_state.elderly_mode,
+    )
+    st.session_state.verdict = v
+    st.session_state.latency_ms = int((time.perf_counter() - t0) * 1000)
+
+    log_check(
+        masked_text=v.masked_text,
+        risk_score=v.score,
+        level=v.level,
+        rule_score=v.rules["score"],
+        rule_signals=[s.id for s in v.rules["signals"]],
+        ml_label=v.ml["label"],
+        ml_confidence=v.ml["confidence"],
+        llm_used=v.llm_used,
+        disagreement=v.disagreement,
+        final_label=v.binary_label,
+        latency_ms=st.session_state.latency_ms,
+        input_source=input_source,
+        rag_hits=[m.id for m in v.rag_matches],
+    )
+
+
+@st.cache_data(ttl=20, show_spinner=False)
 def _llm_online() -> bool:
     return llm_engine.is_available()
 
 
-# ── Dựng HTML ────────────────────────────────────────────────────────────────
 def render_bubble(text: str, spans: list[tuple[int, int]]) -> str:
-    """Hiện tin nhắn, bôi vàng đúng các đoạn mà bộ luật bắt được."""
     out, cursor = [], 0
     for start, end in spans:
         start, end = max(0, start), min(len(text), end)
@@ -320,21 +371,20 @@ def render_meter(level: str, stars: int, score: int) -> str:
     )
     return (
         f'<div class="meter"><div class="meter-bars">{bars}</div>'
-        f'<span class="meter-num">{score}/100 điểm rủi ro</span></div>'
+        f'<span class="meter-num">Mức độ rủi ro: {score}/100</span></div>'
     )
 
 
 def render_signals(signals, empty_text: str = "") -> str:
     if not signals:
-        return f'<p class="note">{html.escape(empty_text)}</p>' if empty_text else ""
+        return f'<p class="advice-card">{html.escape(empty_text)}</p>' if empty_text else ""
     items = []
     for s in signals:
-        if s.group == rules_engine.GROUP_SAFE:
-            dot = "dot-safe"
-        elif s.group == rules_engine.GROUP_BAIT:
-            dot = "dot-bait"
-        else:
-            dot = "dot-context"
+        dot = (
+            "dot-safe"
+            if s.group == rules_engine.GROUP_SAFE
+            else ("dot-bait" if s.group == rules_engine.GROUP_BAIT else "dot-context")
+        )
         items.append(
             f'<li><span class="sig-dot {dot}"></span>'
             f'<span class="sig-name">{html.escape(s.label)}</span>'
@@ -343,233 +393,419 @@ def render_signals(signals, empty_text: str = "") -> str:
     return f'<ul class="signals">{"".join(items)}</ul>'
 
 
-# ── Đầu trang ────────────────────────────────────────────────────────────────
+def render_rag_cards(matches) -> str:
+    if not matches:
+        return (
+            '<div class="advice-card">Không có bản tin thời sự hay cảnh báo trùng khớp trong kho tri thức '
+            "(thường gặp với tin nhắn trò chuyện cá nhân). Hệ thống đánh giá dựa trên bộ luật hành vi và mô hình học máy.</div>"
+        )
+    cat_labels = {
+        "tin_gia_da_bac_bo": "🚫 Tin giả đã bị cơ quan chức năng bác bỏ",
+        "canh_bao_lua_dao": "⚠️ Thủ đoạn lừa đảo đã được cảnh báo chính thức",
+        "thong_tin_chinh_thong": "✅ Quy tắc / Thông tin chính thống đã xác thực",
+    }
+    cards = []
+    for m in matches:
+        warn_cls = "rag-card-warn" if m.category in ("tin_gia_da_bac_bo", "canh_bao_lua_dao") else ""
+        badge = cat_labels.get(m.category, m.category)
+        sim_pct = int(round(m.similarity * 100))
+        cards.append(
+            f'<div class="rag-card {warn_cls}">'
+            f'  <div class="rag-source">'
+            f'    <span>{html.escape(badge)} · Độ khớp {sim_pct}%</span>'
+            f'    <a class="rag-link" href="{html.escape(m.source_url)}" target="_blank" rel="noopener noreferrer">'
+            f'Nguồn: {html.escape(m.source_name)} ↗</a>'
+            f"  </div>"
+            f"  <div><strong>{html.escape(m.title)}</strong></div>"
+            f"  <div style='margin-top:4px;'>{html.escape(m.fact_summary)}</div>"
+            f"</div>"
+        )
+    return "".join(cards)
+
+
+def render_tts_player(speech_text: str) -> None:
+    payload_json = json.dumps(speech_text, ensure_ascii=False)
+    tts_html = f"""
+    <div style="display:flex; gap:10px; align-items:center; font-family:'Be Vietnam Pro',sans-serif; margin: 4px 0;">
+      <button id="btnSpeak" style="
+        background:#1F3685; color:#fff; border:none; border-radius:10px;
+        padding:11px 18px; font-size:17px; font-weight:700; cursor:pointer;">
+        🔊 Nghe đọc kết luận bằng giọng nói
+      </button>
+      <button id="btnStop" style="
+        background:#FFFFFF; color:#121A26; border:1.5px solid #CBD3DF; border-radius:10px;
+        padding:11px 15px; font-size:16px; font-weight:600; cursor:pointer;">
+        ⏹️ Dừng đọc
+      </button>
+      <span id="ttsHint" style="font-size:14px; color:#445063;"></span>
+    </div>
+    <script>
+      const textToRead = {payload_json};
+      const btnSpeak = document.getElementById("btnSpeak");
+      const btnStop = document.getElementById("btnStop");
+      const hint = document.getElementById("ttsHint");
+      btnSpeak.onclick = () => {{
+        if (!('speechSynthesis' in window)) {{
+          hint.innerText = "Trình duyệt chưa hỗ trợ đọc giọng nói.";
+          return;
+        }}
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(textToRead);
+        utter.lang = "vi-VN";
+        utter.rate = 0.92;
+        const voices = window.speechSynthesis.getVoices();
+        const viVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith("vi"));
+        if (viVoice) utter.voice = viVoice;
+        utter.onstart = () => {{ hint.innerText = "Đang đọc cho Bác nghe..."; }};
+        utter.onend = () => {{ hint.innerText = "Đã đọc xong."; }};
+        window.speechSynthesis.speak(utter);
+      }};
+      btnStop.onclick = () => {{
+        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+        hint.innerText = "";
+      }};
+    </script>
+    """
+    components.html(tts_html, height=62)
+
+
+# ── Đầu trang & Thanh trợ năng cho Người lớn tuổi ────────────────────────────
 st.markdown(
     """
 <div class="masthead">
   <div class="rule"></div>
-  <h1>Tin này có đáng tin không?</h1>
-  <p>Dán tin nhắn, bài đăng hay bản tin bạn đang phân vân vào ô bên dưới.
-     Hệ thống sẽ chỉ ra từng đoạn chữ gây nghi ngờ và giải thích vì sao,
-     thay vì chỉ phán một câu đúng hay sai.</p>
+  <h1>🛡️ Soi Tin An Tâm — Hỗ trợ Người lớn tuổi nhận diện tin giả</h1>
+  <p>Bác chỉ cần tải <strong>ảnh chụp màn hình tin nhắn Zalo, Facebook, SMS</strong> hoặc dán đoạn chữ đang phân vân.
+     Hệ thống sẽ đọc chữ từ ảnh, đối chiếu kho dữ liệu chính thống (Bộ Y tế, BHXH Việt Nam, Cục ATTT) và giải thích rõ ràng.</p>
 </div>
 """,
     unsafe_allow_html=True,
 )
 
-st.text_area(
-    "Nội dung cần kiểm tra",
-    key="input_text",
-    height=170,
-    placeholder="Ví dụ: Tài khoản của bạn sẽ bị khóa trong 24h, bấm vào link để xác minh...",
-    label_visibility="collapsed",
+acc_col1, acc_col2, acc_col3 = st.columns([1.4, 1.2, 1.1])
+with acc_col1:
+    st.toggle(
+        "👵 Chế độ Người cao tuổi (chữ to, lời khuyên gần gũi)",
+        key="elderly_mode",
+    )
+with acc_col2:
+    st.selectbox(
+        "🔤 Cỡ chữ hiển thị",
+        options=["Thường", "Lớn", "Rất lớn"],
+        key="font_level",
+    )
+with acc_col3:
+    deep = st.toggle(
+        "🤖 Luôn gọi LLM phân tích sâu",
+        value=False,
+        help="Mặc định hệ thống tự gọi LLM khi có bằng chứng RAG, khi ML chưa chắc chắn, hoặc khi các lớp mâu thuẫn.",
+    )
+
+# ── Hai phương thức kiểm tra: Ảnh chụp (OCR) & Văn bản ───────────────────────
+tab_img, tab_txt = st.tabs(
+    ["📷 Kiểm tra bằng Ảnh chụp màn hình (OCR)", "✍️ Dán hoặc gõ chữ tin nhắn"]
 )
 
-st.markdown('<p class="hint">Chưa có gì để dán? Bấm một nhóm để lấy mẫu ngẫu nhiên:</p>', unsafe_allow_html=True)
-names = list(SAMPLE_POOL)
-row1, row2 = names[:3], names[3:]
-for row in (row1, row2):
-    cols = st.columns(len(row))
-    for col, name in zip(cols, row):
-        col.button(
-            name, key=f"s_{name}", on_click=_use_sample, args=(name,),
-            use_container_width=True,
-            help=f"{len(SAMPLE_POOL[name])} mẫu, bấm lại để đổi mẫu khác",
+with tab_img:
+    uploaded = st.file_uploader(
+        "Tải ảnh chụp màn hình tin nhắn Zalo / SMS / Facebook (.png, .jpg, .webp)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="ocr_uploader",
+    )
+    if uploaded is not None:
+        raw_bytes = uploaded.getvalue()
+        sha = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        if sha != st.session_state.last_upload_sha:
+            st.session_state.last_upload_sha = sha
+            res = ocr_engine.extract_text_from_image(raw_bytes)
+            st.session_state.ocr_text = res.text
+            st.session_state.ocr_meta = {
+                "ok": res.ok,
+                "confidence": res.confidence,
+                "engine": res.engine,
+                "low_confidence": res.low_confidence,
+                "warnings": res.warnings,
+                "error": res.error,
+                "label": uploaded.name,
+                "image_bytes": raw_bytes,
+            }
+            st.session_state.verdict = None
+
+    st.caption("Hoặc bấm chọn 1 trong 4 ảnh chụp màn hình mẫu dưới đây để thử nhanh:")
+    _ensure_demo_images()
+    dcols = st.columns(4)
+    for idx, (fname, btn_label) in enumerate(DEMO_IMAGE_LABELS):
+        dcols[idx].button(
+            btn_label,
+            key=f"demo_img_{idx}",
+            on_click=_load_demo_image,
+            args=(fname,),
+            width="stretch",
         )
 
-st.write("")
-deep = st.toggle(
-    "Luôn phân tích sâu bằng LLM",
-    value=False,
-    help="Mặc định chỉ gọi LLM khi mô hình học máy chưa đủ tự tin, hoặc khi nó mâu thuẫn với bộ luật.",
-)
+    meta = st.session_state.ocr_meta
+    if meta:
+        if not meta["ok"]:
+            st.error(f"Không đọc được ảnh: {meta['error']}")
+        else:
+            with st.expander(
+                f"🖼️ Xem ảnh đã chọn ({meta['label']} · Bộ đọc: {meta['engine']} · Độ rõ chữ: {int(round(meta['confidence'] * 100))}%)",
+                expanded=False,
+            ):
+                st.image(meta["image_bytes"], width="stretch")
 
-if st.button("Kiểm tra", type="primary", use_container_width=True):
-    content = st.session_state.input_text.strip()
-    if not content:
-        st.warning("Hãy dán nội dung cần kiểm tra trước đã.")
-    else:
-        st.session_state.feedback_done = False
-        with st.spinner("Đang soi từng dấu hiệu..."):
-            t0 = time.perf_counter()
-            st.session_state.verdict = verdict_engine.check(content, force_llm=deep)
-            st.session_state.latency_ms = int((time.perf_counter() - t0) * 1000)
+            if meta["low_confidence"]:
+                for w_msg in meta["warnings"]:
+                    st.warning(f"⚠️ {w_msg}")
 
-        v = st.session_state.verdict
-        log_check(
-            masked_text=v.masked_text,
-            risk_score=v.score,
-            level=v.level,
-            rule_score=v.rules["score"],
-            rule_signals=[s.id for s in v.rules["signals"]],
-            ml_label=v.ml["label"],
-            ml_confidence=v.ml["confidence"],
-            llm_used=v.llm_used,
-            disagreement=v.disagreement,
-            final_label=v.binary_label,
-            latency_ms=st.session_state.latency_ms,
-        )
+    st.text_area(
+        "Chữ trích xuất từ ảnh (Bác hoặc người thân có thể chỉnh sửa lại nếu ảnh chụp bị mờ):",
+        key="ocr_text",
+        height=155,
+        placeholder="Chữ đọc được từ ảnh chụp màn hình sẽ hiện tại đây để Bác kiểm tra...",
+    )
 
-# ── Kết quả ──────────────────────────────────────────────────────────────────
+    if st.button("🔍 Kiểm tra nội dung từ ảnh này", key="btn_check_ocr", type="primary", width="stretch"):
+        ocr_content = st.session_state.ocr_text.strip()
+        if not ocr_content:
+            st.warning("Chưa có chữ nào từ ảnh. Bác hãy chọn một tấm ảnh chụp tin nhắn trước nhé.")
+        else:
+            ocr_conf = meta["confidence"] if meta and meta.get("ok") else None
+            with st.spinner("Đang đối chiếu nguồn chính thống và kiểm tra dấu hiệu lừa đảo..."):
+                _run_verdict_check(ocr_content, force_llm=deep, input_source="image_ocr", ocr_conf=ocr_conf)
+
+with tab_txt:
+    st.text_area(
+        "Nội dung tin nhắn hoặc bài đăng cần kiểm tra",
+        key="input_text",
+        height=165,
+        placeholder="Ví dụ: Cơ quan BHXH thông báo sổ lương hưu của bác chưa đồng bộ, bấm vào link để cập nhật...",
+    )
+    st.caption("Chưa có sẵn tin nhắn? Bấm chọn một nhóm tình huống mẫu:")
+    names = list(SAMPLE_POOL)
+    for row in (names[:3], names[3:]):
+        cols = st.columns(len(row))
+        for col, name in zip(cols, row):
+            col.button(
+                name,
+                key=f"s_{name}",
+                on_click=_use_sample,
+                args=(name,),
+                width="stretch",
+            )
+
+    if st.button("🔍 Kiểm tra đoạn chữ này", key="btn_check_text", type="primary", width="stretch"):
+        txt_content = st.session_state.input_text.strip()
+        if not txt_content:
+            st.warning("Bác hãy dán hoặc chọn một mẫu nội dung cần kiểm tra trước nhé.")
+        else:
+            with st.spinner("Đang đối chiếu nguồn chính thống và kiểm tra dấu hiệu lừa đảo..."):
+                _run_verdict_check(txt_content, force_llm=deep, input_source="text")
+
+
+# ── Hiển thị Kết quả Phân tích 4 Lớp ─────────────────────────────────────────
 v = st.session_state.verdict
 if v:
     spans = rules_engine.all_spans(v.rules["signals"])
+    exp_ly_do = v.explanation.get("ly_do", "")
+    exp_khuyen = v.explanation.get("loi_khuyen", "")
+    exp_mode_badge = (
+        f"Tổng hợp bởi LLM ({v.explanation.get('provider', 'LLM')})"
+        if not v.explanation.get("is_offline_fallback", True)
+        else "Tổng hợp từ Kho tri thức chính thống & Bộ luật (Chế độ Offline an toàn)"
+    )
 
-    blocks = [
-        f'<div class="verdict">',
-        f'  <div class="verdict-band band-{v.level}">',
-        f'    <p class="verdict-title t-{v.level}">{html.escape(v.title)}</p>',
-        f'    <p class="verdict-sub">{html.escape(v.subtitle)}</p>',
-        f"    {render_meter(v.level, v.risk_stars, v.score)}",
-        f"  </div>",
-        f'  <div class="verdict-body">',
-        f'    <p class="sec">Nội dung bạn đã dán, phần gây nghi ngờ được bôi đậm</p>',
-        f"    {render_bubble(v.masked_text, spans)}",
-        f'    <p class="sec sec-gap">Dấu hiệu tìm thấy</p>',
-        f"    {render_signals(v.rules['signals'], 'Bộ luật không bắt được dấu hiệu lừa đảo quen thuộc nào trong đoạn này.')}",
+    st.markdown(
+        f"""
+        <div class="verdict">
+          <div class="verdict-band band-{v.level}">
+            <p class="verdict-title t-{v.level}">{html.escape(v.title)}</p>
+            <p class="verdict-sub">{html.escape(v.subtitle)}</p>
+            {render_meter(v.level, v.risk_stars, v.score)}
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    speech_script = f"{v.title}. Mức độ rủi ro {v.score} trên 100. {exp_ly_do} Lời khuyên: {exp_khuyen}"
+    render_tts_player(speech_script)
+
+    if v.ocr_low_confidence:
+        st.markdown(
+            '<div class="note-warn"><strong>⚠️ Lưu ý về ảnh chụp mờ:</strong> Độ rõ nét của chữ trên ảnh tải lên chưa cao. '
+            "Nếu thấy ô chữ trích xuất ở trên có từ bị nhầm, Bác hoặc người thân hãy sửa lại rồi bấm Kiểm tra lần nữa để chính xác nhất.</div>",
+            unsafe_allow_html=True,
+        )
+
+    body_blocks = [
+        '<div class="verdict"><div class="verdict-body">',
+        f'<p class="sec">💬 Giải thích & Lời khuyên dành cho Bác <span style="font-weight:400; text-transform:none;">({html.escape(exp_mode_badge)})</span></p>',
+        f'<div class="advice-card">{html.escape(exp_ly_do)}'
+        + (f"<br><br><strong>👉 Bác nên làm ngay:</strong> {html.escape(exp_khuyen)}" if exp_khuyen else "")
+        + "</div>",
+        '<p class="sec sec-gap">📚 Đối chiếu Kho tri thức Cơ quan Chính thống (RAG)</p>',
+        render_rag_cards(v.rag_matches),
+        '<p class="sec sec-gap">🔎 Nội dung đã kiểm tra (chỗ đáng ngờ được tô vàng, thông tin cá nhân đã ẩn)</p>',
+        render_bubble(v.masked_text, spans),
+        '<p class="sec sec-gap">🚩 Các dấu hiệu hành vi phát hiện được</p>',
+        render_signals(
+            v.rules["signals"],
+            "Không phát hiện mẫu câu gài bẫy chuyển tiền, link giả hay đòi mã OTP trực tiếp.",
+        ),
     ]
 
     if v.rules.get("safe_signals"):
-        blocks += [
-            '    <p class="sec sec-gap">Dấu hiệu cho thấy tin có thể hợp lệ</p>',
-            f"    {render_signals(v.rules['safe_signals'])}",
-        ]
-
-    if v.llm_used and v.llm:
-        ly_do = v.llm.get("ly_do") or "Không có giải thích."
-        khuyen = v.llm.get("loi_khuyen") or ""
-        blocks += [
-            f'    <p class="sec sec-gap">Nhận định của mô hình ngôn ngữ</p>',
-            f'    <p class="note">{html.escape(ly_do)}'
-            + (f"<br><br><strong>Nên làm:</strong> {html.escape(khuyen)}" if khuyen else "")
-            + "</p>",
-        ]
-    elif v.llm and not v.llm.get("ok"):
-        blocks += [
-            f'    <p class="sec sec-gap">Phân tích sâu</p>',
-            f'    <p class="note">Không chạy được lớp LLM lần này: '
-            f'{html.escape(v.llm.get("error", ""))} Kết quả trên vẫn dựa trên bộ luật và mô hình học máy.</p>',
+        body_blocks += [
+            '<p class="sec sec-gap">✅ Dấu hiệu cho thấy tin có thể hợp lệ (Bằng chứng âm)</p>',
+            render_signals(v.rules["safe_signals"]),
         ]
 
     if v.disagreement:
-        blocks += [
-            f'    <p class="sec sec-gap">Các lớp đang không đồng ý với nhau</p>',
-            f'    <p class="note note-warn">Mô hình học máy và các lớp còn lại cho kết luận trái ngược. '
-            f"Khi điều này xảy ra, hãy nghiêng về phía thận trọng và tự kiểm chứng qua nguồn chính thức.</p>",
+        body_blocks += [
+            '<p class="sec sec-gap">⚖️ Cảnh báo thận trọng</p>',
+            '<div class="note-warn">Giữa các lớp phân tích đang có nhận định khác nhau. '
+            "Để an toàn tuyệt đối cho tài sản và sức khỏe, Bác hãy gọi hỏi người thân trước khi làm theo tin này.</div>",
         ]
 
-    blocks += [
-        f'    <p class="disclaimer">Số điện thoại, email, CCCD và số tài khoản đã được thay bằng '
-        f"nhãn ẩn trước khi gửi đi phân tích. Đây là công cụ hỗ trợ, không phải kết luận pháp lý — "
-        f"với việc liên quan đến tiền bạc hoặc giấy tờ, hãy gọi trực tiếp cho tổ chức qua số công bố chính thức.</p>",
-        f"  </div>",
-        f"</div>",
+    body_blocks += [
+        '<p class="disclaimer">Bảo mật riêng tư: Số điện thoại, email, CCCD và số tài khoản ngân hàng đều được tự động che ẩn '
+        "trước khi phân tích. Công cụ hỗ trợ cảnh báo sớm — với việc liên quan đến tiền bạc hoặc thuốc men, Bác hãy hỏi bác sĩ, "
+        "người thân hoặc gọi tổng đài công bố chính thức.</p>",
+        "</div></div>",
     ]
-    st.markdown("\n".join(blocks), unsafe_allow_html=True)
+    st.markdown("\n".join(body_blocks), unsafe_allow_html=True)
 
-    # ── Phản hồi ─────────────────────────────────────────────────────────────
+    # ── Phản hồi có Hoàn tác (Undo) & Hàng đợi kiểm duyệt HITL ───────────────
     st.write("")
-    if st.session_state.feedback_done:
-        st.success("Đã ghi nhận. Phản hồi này sẽ được xem lại trước khi đưa vào huấn luyện.")
+    if st.session_state.feedback_done and st.session_state.last_feedback_id:
+        u_col1, u_col2 = st.columns([2.2, 1.2])
+        u_col1.success(
+            "Đã ghi nhận phản hồi vào hàng đợi kiểm duyệt (chưa nạp thẳng vào mô hình để đảm bảo an toàn)."
+        )
+
+        def _do_undo():
+            feedback_queue.undo_feedback(st.session_state.last_feedback_id)
+            st.session_state.last_feedback_id = ""
+            st.session_state.feedback_done = False
+
+        u_col2.button("↩️ Bấm nhầm? Hoàn tác ngay", key="fb_undo", on_click=_do_undo, width="stretch")
     else:
-        st.markdown('<p class="hint">Kết luận này có đúng không?</p>', unsafe_allow_html=True)
+        st.caption("Kết luận trên có sát thực tế không? (Phản hồi sẽ qua bước kiểm duyệt trước khi huấn luyện lại):")
         c1, c2 = st.columns(2)
 
-        def _feedback(kind: str):
-            correct = v.binary_label if kind == "Good" else 1 - v.binary_label
-            ml_model.save_feedback_sample(v.masked_text, correct)
-            log_feedback(v.masked_text, kind, correct, v.score, v.level)
+        def _submit_fb(kind: str):
+            suggested = v.binary_label if kind == "Good" else 1 - v.binary_label
+            fid = feedback_queue.submit_feedback(
+                masked_text=v.masked_text,
+                suggested_label=suggested,
+                risk_score=v.score,
+                level=v.level,
+            )
+            log_feedback(v.masked_text, kind, suggested, v.score, v.level)
+            st.session_state.last_feedback_id = fid
             st.session_state.feedback_done = True
 
-        c1.button("Đúng", key="fb_ok", on_click=_feedback, args=("Good",), use_container_width=True)
-        c2.button("Sai", key="fb_no", on_click=_feedback, args=("Bad",), use_container_width=True)
+        c1.button("👍 Kết luận Đúng", key="fb_ok", on_click=_submit_fb, args=("Good",), width="stretch")
+        c2.button("👎 Chưa chính xác", key="fb_no", on_click=_submit_fb, args=("Bad",), width="stretch")
 
 
-# ── Đối sánh mô hình học máy ────────────────────────────────────────────────
+# ── Khu vực dành cho Kỹ thuật viên / Giảng viên kiểm chứng Kiến trúc SE104 ───
 st.write("")
-with st.expander("📊 Bảng đối sánh hiệu năng các mô hình học máy (4 mô hình)", expanded=False):
+with st.expander("⚙️ Cấu hình Tham số Hệ thống (Tính tiến hóa chuẩn SE104 - system_config.json)", expanded=False):
+    cur_cfg = system_config.load_config()
+    cfg_c1, cfg_c2 = st.columns(2)
+    new_danger = cfg_c1.slider("Ngưỡng Nguy hiểm (threshold_danger)", 50, 95, int(cur_cfg["threshold_danger"]))
+    new_suspect = cfg_c2.slider("Ngưỡng Đáng ngờ (threshold_suspect)", 20, 60, int(cur_cfg["threshold_suspect"]))
+    new_rag_sim = cfg_c1.slider("Ngưỡng khớp tối thiểu RAG (rag_min_similarity)", 0.10, 0.70, float(cur_cfg["rag_min_similarity"]), 0.02)
+    new_ocr_conf = cfg_c2.slider("Ngưỡng cảnh báo ảnh mờ OCR (ocr_min_confidence)", 0.30, 0.90, float(cur_cfg["ocr_min_confidence"]), 0.05)
+
+    sc_b1, sc_b2 = st.columns(2)
+    if sc_b1.button("💾 Lưu cấu hình động", key="btn_save_sys_cfg", width="stretch"):
+        try:
+            system_config.save_config(
+                {
+                    "threshold_danger": new_danger,
+                    "threshold_suspect": new_suspect,
+                    "rag_min_similarity": new_rag_sim,
+                    "ocr_min_confidence": new_ocr_conf,
+                }
+            )
+            st.success("Đã cập nhật system_config.json thành công (áp dụng ngay lập tức không cần sửa code).")
+        except ValueError as err:
+            st.error(str(err))
+    if sc_b2.button("🔄 Khôi phục mặc định", key="btn_reset_sys_cfg", width="stretch"):
+        system_config.reset_config()
+        st.rerun()
+
+with st.expander("🛡️ Hàng đợi Kiểm duyệt Phản hồi (Human-in-the-Loop chống Data Poisoning)", expanded=False):
+    pending_items = feedback_queue.list_pending_feedback()
+    if not pending_items:
+        st.info("Hiện không có phản hồi nào đang chờ kiểm duyệt trong pending_feedback.csv.")
+    else:
+        st.caption(f"Đang có **{len(pending_items)}** phản hồi chờ quản trị viên xét duyệt trước khi đưa vào `feedback_samples.csv`:")
+        for item in pending_items:
+            fid = item["feedback_id"]
+            lbl_str = "0 (Tin giả / Lừa đảo)" if item["suggested_label"] == "0" else "1 (Tin thật / Hợp lệ)"
+            p_col1, p_col2, p_col3 = st.columns([3.0, 1.0, 1.0])
+            p_col1.markdown(f"**`#{fid}`** · Nhãn đề xuất: `{lbl_str}`  \n_{html.escape(item['text'][:140])}_")
+            if p_col2.button("✅ Duyệt", key=f"app_fb_{fid}", width="stretch"):
+                feedback_queue.approve_feedback(fid)
+                st.rerun()
+            if p_col3.button("❌ Từ chối", key=f"rej_fb_{fid}", width="stretch"):
+                feedback_queue.reject_feedback(fid)
+                st.rerun()
+
+with st.expander("📊 Bảng đối sánh hiệu năng 4 mô hình học máy (5-Fold Cross Validation)", expanded=False):
     comp_data = ml_model.get_comparison_data()
     models_dict = comp_data.get("models", {})
     if not models_dict:
-        st.info("Chưa có dữ liệu đối sánh. Nhấn nút bên dưới để chạy huấn luyện và đối sánh 4 mô hình.")
         if st.button("Chạy đối sánh ngay (5-Fold CV)", type="primary", key="btn_run_compare_init"):
             with st.spinner("Đang chạy đối sánh 4 mô hình..."):
                 ml_model.compare_all_models(cv=5)
             st.rerun()
     else:
-        st.markdown(
-            f"**Tập dữ liệu:** {comp_data.get('dataset_size', 0)} mẫu "
-            f"(Test: {comp_data.get('test_size', 0)}) — "
-            f"{comp_data.get('fake_news', 0)} giả / {comp_data.get('real_news', 0)} thật · "
-            f"Đối sánh lúc: `{comp_data.get('compared_at', '')}`"
-        )
-        # Bảng dữ liệu
-        table_rows = []
-        chart_data = []
-        best_f1 = -1.0
-        best_name = ""
         active_key = ml_model.get_active_model_key()
-
+        table_rows = []
         for k, v_mod in models_dict.items():
             f1_val = v_mod.get("f1", 0.0)
-            if f1_val > best_f1:
-                best_f1 = f1_val
-                best_name = v_mod.get("name", k)
-            is_active = (k == active_key)
-            name_label = v_mod.get("name", k) + (" (Đang dùng)" if is_active else "")
-            table_rows.append({
-                "Mô hình": name_label,
-                "Thuật toán": v_mod.get("desc", ""),
-                "Accuracy": f"{v_mod.get('accuracy', 0.0) * 100:.1f}%",
-                "Precision (tin giả)": f"{v_mod.get('precision', 0.0) * 100:.1f}%",
-                "Recall (tin giả)": f"{v_mod.get('recall', 0.0) * 100:.1f}%",
-                "F1 (tin giả)": f"{f1_val * 100:.1f}%",
-                "CV F1 (Macro)": f"{v_mod.get('cv_f1_mean', 0.0):.3f} ± {v_mod.get('cv_f1_std', 0.0):.3f}",
-                "Thời gian train": f"{v_mod.get('fit_time', 0.0):.3f}s",
-            })
-            chart_data.append({
-                "Mô hình": v_mod.get("name", k),
-                "Accuracy (%)": round(v_mod.get("accuracy", 0.0) * 100, 1),
-                "F1-Score (%)": round(f1_val * 100, 1),
-                "CV F1": round(v_mod.get("cv_f1_mean", 0.0) * 100, 1),
-            })
-
-        df_table = pd.DataFrame(table_rows)
-        st.dataframe(df_table, use_container_width=True, hide_index=True)
-
-        st.caption(f"🏆 Mô hình đạt F1-Score cao nhất trên tập kiểm thử: **{best_name}** ({best_f1 * 100:.1f}%)")
-
-        # Biểu đồ so sánh
-        st.markdown("#### Biểu đồ so sánh trực quan")
-        df_chart = pd.DataFrame(chart_data).set_index("Mô hình")
-        st.bar_chart(df_chart[["Accuracy (%)", "F1-Score (%)", "CV F1"]])
-
-        c_cmp1, c_cmp2 = st.columns([1, 1])
-        if c_cmp1.button("Chạy lại đối sánh (5-Fold CV)", key="btn_run_compare_refresh", use_container_width=True):
+            name_label = v_mod.get("name", k) + (" (Đang dùng)" if k == active_key else "")
+            table_rows.append(
+                {
+                    "Mô hình": name_label,
+                    "Accuracy": f"{v_mod.get('accuracy', 0.0) * 100:.1f}%",
+                    "Precision (tin giả)": f"{v_mod.get('precision', 0.0) * 100:.1f}%",
+                    "Recall (tin giả)": f"{v_mod.get('recall', 0.0) * 100:.1f}%",
+                    "F1 (tin giả)": f"{f1_val * 100:.1f}%",
+                    "CV F1 (Macro)": f"{v_mod.get('cv_f1_mean', 0.0):.3f} ± {v_mod.get('cv_f1_std', 0.0):.3f}",
+                }
+            )
+        st.dataframe(pd.DataFrame(table_rows), width="stretch", hide_index=True)
+        if st.button("Chạy lại đối sánh (5-Fold CV)", key="btn_run_compare_refresh"):
             with st.spinner("Đang huấn luyện đối sánh lại các mô hình..."):
                 ml_model.compare_all_models(cv=5)
             st.rerun()
 
 
-# ── Thanh bên: tình trạng hệ thống ───────────────────────────────────────────
+# ── Thanh bên: tình trạng kiến trúc 4 lớp + OCR ──────────────────────────────
 with st.sidebar:
-    st.markdown("### Tình trạng hệ thống")
-
+    st.markdown("### Tình trạng kiến trúc")
     online = _llm_online()
     active_key = ml_model.get_active_model_key()
     active_name = ml_model.SUPPORTED_MODELS.get(active_key, {}).get("name", "Logistic Regression")
+    kb_count = len(rag_engine.load_knowledge_base())
+    ocr_backends = ", ".join(ocr_engine.available_backends()) or "chưa có"
 
     st.write(
-        f"**Lớp luật** đang chạy  \n"
-        f"**Học máy** ({active_name}) {'đã nạp' if os.path.exists(ml_model.MODEL_FILE) else 'chưa có model'}  \n"
-        f"**LLM ({llm_engine.MODEL_NAME})** {'sẵn sàng' if online else 'không kết nối được'}"
+        f"**1. Lớp OCR:** sẵn sàng ({ocr_backends})  \n"
+        f"**2. Lớp Luật (2 chiều):** đang chạy  \n"
+        f"**3. Lớp Học máy:** {active_name}  \n"
+        f"**4. Lớp RAG:** {kb_count} mục chính thống  \n"
+        f"**5. Lớp LLM:** {'sẵn sàng kết nối' if online else 'chế độ giải thích Offline'}"
     )
-    if not online:
-        st.caption("Chạy `ollama serve` để bật lớp phân tích sâu. Thiếu nó ứng dụng vẫn hoạt động.")
 
     st.divider()
-    st.markdown("### Mô hình & Chất lượng")
-
+    st.markdown("### Mô hình Học máy")
     model_keys = list(ml_model.SUPPORTED_MODELS.keys())
     cur_idx = model_keys.index(active_key) if active_key in model_keys else 0
     selected_model = st.selectbox(
@@ -577,112 +813,65 @@ with st.sidebar:
         options=model_keys,
         index=cur_idx,
         format_func=lambda k: ml_model.SUPPORTED_MODELS[k]["name"],
-        help="Đổi mô hình học máy được kích hoạt để phân loại tin",
     )
     if selected_model != active_key:
-        with st.spinner(f"Đang kích hoạt {ml_model.SUPPORTED_MODELS[selected_model]['name']}..."):
-            ml_model.set_active_model_key(selected_model)
+        ml_model.set_active_model_key(selected_model)
         st.rerun()
 
     m = ml_model.get_metrics()
 
-    # st.metric cắt chuỗi thành "94..." khi cột hẹp hơn giá trị, mà thanh bên
-    # thì luôn hẹp. Tự vẽ để con số và dấu % không bao giờ bị nuốt.
     def _stat_rows(pairs) -> str:
         rows = "".join(
             f'<div class="statrow"><span class="statlabel">{html.escape(k)}</span>'
-            f'<span class="statval">{html.escape(v)}</span></div>'
-            for k, v in pairs
+            f'<span class="statval">{html.escape(val)}</span></div>'
+            for k, val in pairs
         )
         return f'<div class="stats">{rows}</div>'
 
     st.markdown(
-        _stat_rows([
-            ("Accuracy", f"{m['accuracy'] * 100:.1f}%"),
-            ("Precision (tin giả)", f"{m['precision'] * 100:.1f}%"),
-            ("Recall (tin giả)", f"{m['recall'] * 100:.1f}%"),
-            ("F1 (tin giả)", f"{m['f1'] * 100:.1f}%"),
-        ]),
+        _stat_rows(
+            [
+                ("Accuracy", f"{m['accuracy'] * 100:.1f}%"),
+                ("Recall (tin giả)", f"{m['recall'] * 100:.1f}%"),
+                ("F1 (tin giả)", f"{m['f1'] * 100:.1f}%"),
+                ("CV F1 Macro", f"{m.get('cv_f1_mean', 0.0):.3f} ± {m.get('cv_f1_std', 0.0):.3f}"),
+            ]
+        ),
         unsafe_allow_html=True,
     )
 
-    if m.get("cv_f1_mean"):
-        st.caption(
-            f"Cross-validation F1 macro: {m['cv_f1_mean']:.3f} ± {m['cv_f1_std']:.3f}. "
-            "Con số này đáng tin hơn accuracy trên một lần chia tập."
-        )
-    st.caption(
-        f"{m['dataset_size']} mẫu — {m['fake_news']} giả / {m['real_news']} thật"
-        + (f" · huấn luyện lúc {m['trained_at']}" if m.get("trained_at") else "")
-    )
-
-    col_btn1, col_btn2 = st.columns(2)
-    if col_btn1.button("Train lại", use_container_width=True):
+    if st.button("Huấn luyện lại từ dữ liệu đã duyệt", width="stretch"):
         with st.spinner("Đang huấn luyện..."):
             ml_model.retrain()
             ml_model.reload_model()
         st.rerun()
 
-    if col_btn2.button("So sánh", use_container_width=True, help="Chạy đối sánh 4 mô hình"):
-        with st.spinner("Đang đối sánh 4 mô hình..."):
-            ml_model.compare_all_models(cv=5)
-        st.rerun()
-
     st.divider()
-    st.markdown("### Bổ sung dữ liệu từ RSS")
-
-    if not COLLECTOR_READY:
-        st.caption("Cần cài `feedparser` để dùng phần này: `pip install feedparser`.")
-    else:
-        st.caption("Lấy tin từ báo chính thống để tăng số mẫu nhãn thật.")
-
-        max_per_feed = st.slider("Số bài mỗi nguồn", 5, 50, 20, 5)
-        names = [s["name"] for s in RSS_SOURCES]
-        picked = st.multiselect("Nguồn", options=names, default=names[:6])
-
-        if st.button("Thu thập", use_container_width=True):
-            chosen = [s for s in RSS_SOURCES if s["name"] in picked]
-            if not chosen:
-                st.warning("Chọn ít nhất một nguồn.")
-            else:
-                with st.spinner(f"Đang lấy tin từ {len(chosen)} nguồn..."):
-                    added, skipped = collect_news(sources=chosen, max_per_feed=max_per_feed)
-                if added:
-                    with st.spinner("Đang huấn luyện lại..."):
-                        ml_model.retrain()
-                        ml_model.reload_model()
-                    st.success(f"Thêm {added} bài, bỏ qua {skipped} bài trùng. Model đã cập nhật.")
-                else:
-                    st.info(f"Không có bài mới. Bỏ qua {skipped} bài trùng.")
-
-    st.divider()
-    st.markdown("### Nhật ký sử dụng")
-    if not os.path.exists(LOG_FILE):
-        st.caption("Chưa có lượt kiểm tra nào. Chạy `python demo_seed.py` để có số liệu demo.")
-    else:
+    st.markdown("### Nhật ký vận hành")
+    if os.path.exists(LOG_FILE):
         try:
             df_log = pd.read_csv(LOG_FILE, encoding="utf-8-sig")
             total = len(df_log)
-            good = int((df_log["feedback"] == "Good").sum())
-            bad = int((df_log["feedback"] == "Bad").sum())
-            agree = f"{good / (good + bad) * 100:.0f}%" if good + bad else "—"
-
+            ocr_checks = (
+                int((df_log["input_source"] == "image_ocr").sum())
+                if "input_source" in df_log.columns
+                else 0
+            )
+            rag_triggered = (
+                int((df_log["rag_hits"].fillna("").astype(str).str.len() > 0).sum())
+                if "rag_hits" in df_log.columns
+                else 0
+            )
             st.markdown(
-                _stat_rows([
-                    ("Tổng lượt kiểm tra", f"{total:,}".replace(",", ".")),
-                    ("Người dùng xác nhận đúng", agree),
-                    ("Phản hồi đúng / sai", f"{good} / {bad}"),
-                    ("Điểm rủi ro trung bình", f"{df_log['risk_score'].mean():.0f}/100"),
-                    ("Thời gian xử lý", f"{df_log['latency_ms'].mean():.0f} ms"),
-                ]),
+                _stat_rows(
+                    [
+                        ("Tổng lượt kiểm tra", str(total)),
+                        ("Kiểm tra từ Ảnh chụp (OCR)", str(ocr_checks)),
+                        ("Khớp nguồn RAG chính thống", str(rag_triggered)),
+                        ("Độ trễ trung bình", f"{df_log['latency_ms'].mean():.0f} ms"),
+                    ]
+                ),
                 unsafe_allow_html=True,
             )
-
-            counts = df_log["level"].value_counts()
-            st.caption(
-                f"Nguy hiểm {int(counts.get('nguy_hiem', 0))} · "
-                f"Đáng ngờ {int(counts.get('dang_ngo', 0))} · "
-                f"Bình thường {int(counts.get('binh_thuong', 0))}"
-            )
         except Exception:
-            st.caption("Không đọc được nhật ký.")
+            st.caption("Chưa đọc được nhật ký.")
