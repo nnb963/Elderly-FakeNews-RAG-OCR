@@ -50,10 +50,10 @@ GROUP_SAFE = "safe"
 # Cụm phủ định. Nếu xuất hiện ngay trước một dấu hiệu, dấu hiệu đó bị bỏ qua:
 # "TUYỆT ĐỐI KHÔNG cung cấp mã OTP" là lời cảnh báo, không phải lời đòi.
 NEGATION_CUES = (
-    "khong", "dung ", "chua bao gio", "canh giac", "khuyen cao",
+    "khong", "dung ", "chua bao gio", "khong bao gio", "canh giac", "khuyen cao",
     "canh bao", "luu y", "de phong", "tranh ",
 )
-NEGATION_WINDOW = 45  # số ký tự nhìn ngược lại trước vị trí khớp
+NEGATION_WINDOW = 95  # số ký tự tối đa nhìn ngược lại trong cùng một câu
 
 # Hệ số hạ điểm khi dấu hiệu nhóm "context" đứng một mình
 CONTEXT_DISCOUNT = 0.35
@@ -62,6 +62,7 @@ TRUSTED_DOMAINS = (
     "vnexpress.net", "tuoitre.vn", "thanhnien.vn", "dantri.com.vn",
     "vtv.vn", "nhandan.vn", "baochinhphu.vn", "moh.gov.vn",
     "vietnamnet.vn", "laodong.vn", "24h.com.vn", "zingnews.vn",
+    "baohiemxahoi.gov.vn", "khonggianmang.vn", "sbv.gov.vn", "bocongan.gov.vn",
 )
 
 
@@ -173,11 +174,42 @@ RULES: list[dict] = [
             r"trong (vong )?\d{1,2} ?(h|gio|phut)",
             r"truoc \d{1,2} ?(h|gio)",
             r"khan cap",
+            r"can gap \d",
+            r"chuyen gap",
             r"ngay lap tuc",
             r"het han (hom nay|trong ngay)",
             r"co hoi (duy nhat|cuoi cung)",
             r"chi (con )?hom nay",
             r"neu khong .{0,40}(se bi|se mat)",
+        ],
+    },
+    {
+        "id": "mao_danh_nguoi_than",
+        "label": "Giả danh con cháu / người thân gặp nạn mượn tiền gấp",
+        "advice": "Bác hãy bình tĩnh dừng lại và gọi trực tiếp vào số điện thoại cũ của con cháu hoặc người thân khác trong nhà để kiểm chứng.",
+        "group": GROUP_BAIT,
+        "weight": 26,
+        "guard_negation": True,
+        "patterns": [
+            r"\b(me|ba|bo|ong|ba|bac|co|chu) oi (con|chau) day\b",
+            r"(mat|hong|hu|rot) dien thoai.{0,45}(so moi|muon may|nhan nho)",
+            r"(cap cuu|tai nan|nhap vien|vien phi).{0,55}(can gap|chuyen giup|chuyen khoan|muon)",
+            r"dung goi (lai|dien).{0,45}(benh vien|khong nghe may|so nay)",
+            r"khong duoc tiet lo voi bat ky ai.{0,25}ke ca nguoi than",
+        ],
+    },
+    {
+        "id": "bhxh_luong_huu_gia_mao",
+        "label": "Giả mạo Bảo hiểm xã hội / cập nhật sổ lương hưu & BHYT qua Zalo, link lạ",
+        "advice": "Cơ quan BHXH không bao giờ yêu cầu người hưởng lương hưu kết bạn Zalo cá nhân hay bấm link lạ. Bác có thể gọi tổng đài BHXH 1900 9068 để hỏi.",
+        "group": GROUP_BAIT,
+        "weight": 25,
+        "guard_negation": True,
+        "patterns": [
+            r"(so luong huu|the bhyt|bao hiem xa hoi|vssid).{0,65}(ket ban zalo|bam link|truy cap link|dong bo cccd ngay)",
+            r"ket ban zalo.{0,45}(can bo|ho tro|cap nhat).{0,50}(luong huu|bhxh|bhyt|vssid)",
+            r"(tam dung|cat|dung) chi tra luong huu",
+            r"(cap doi|tich hop|dong bo) (so )?(luong huu|bhyt|vssid).{0,50}(tai link|http|zalo)",
         ],
     },
     {
@@ -213,16 +245,19 @@ RULES: list[dict] = [
     },
     {
         "id": "chua_benh_than_ky",
-        "label": "Quảng cáo chữa bệnh thần kỳ",
-        "advice": "Không có bài thuốc nào chữa được mọi bệnh. Hỏi bác sĩ trước khi tin.",
+        "label": "Quảng cáo thuốc / thực phẩm chữa khỏi dứt điểm bệnh mạn tính",
+        "advice": "Các bệnh mạn tính (tiểu đường, huyết áp, xương khớp, ung thư) cần theo phác đồ bác sĩ. Bác tuyệt đối không tự ý bỏ thuốc bệnh viện.",
         "group": GROUP_CONTEXT,
-        "weight": 20,
+        "weight": 22,
         "patterns": [
-            r"chua (bach benh|duoc moi benh|khoi hoan toan)",
-            r"thuoc tien|bai thuoc bi truyen|bi quyet gia truyen",
-            r"khoi (benh )?(chi )?(trong|sau) \d+ (ngay|dem|tuan)",
+            r"chua (bach benh|duoc moi benh|khoi hoan toan|dut diem)",
+            r"thuoc tien|bai thuoc bi truyen|bi quyet gia truyen|than y",
+            r"khoi (benh |dut diem )?(tieu duong|huyet ap|xuong khop|ung thu|gut)",
+            r"bo (han )?thuoc (tay|benh vien|insulin)",
+            r"(sua non|thuc pham chuc nang).{0,45}(chua khoi|tri dut|thay the thuoc)",
+            r"khoi (benh )?(chi )?(trong|sau) \d+ (ngay|dem|tuan|lieu trinh)",
             r"khong can (den|di) benh vien",
-            r"(tieu diet|diet sach) virus",
+            r"(tieu diet|diet sach) (virus|te bao ung thu)",
             r"hieu qua 100 ?%",
         ],
     },
@@ -251,7 +286,7 @@ NEGATIVE_RULES: list[dict] = [
         "id": "gui_ma_xac_thuc",
         # Kẻ gian cũng gửi kèm một dãy số rồi bảo đọc lại. Khi tin vừa gửi mã
         # vừa đòi mã, việc gửi mã không còn là bằng chứng cho sự hợp lệ.
-        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao"),
+        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao", "mao_danh_nguoi_than", "bhxh_luong_huu_gia_mao"),
         "label": "Đang gửi mã cho bạn, không phải hỏi mã",
         "advice": "Tin nhắn kèm sẵn dãy số xác thực là dạng ngân hàng gửi đi, không phải dạng đòi lấy.",
         "weight": 26,
@@ -265,7 +300,7 @@ NEGATIVE_RULES: list[dict] = [
         "id": "canh_bao_bao_mat",
         # Dán thêm câu "không cung cấp OTP cho ai" vào cuối một tin lừa đảo là
         # chiêu né luật rẻ tiền. Có mồi nhử thì lời dặn mất hết giá trị.
-        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao", "giuc_chuyen_tien"),
+        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao", "giuc_chuyen_tien", "mao_danh_nguoi_than", "bhxh_luong_huu_gia_mao"),
         "label": "Có khuyến cáo bảo mật đi kèm",
         "advice": "Kẻ lừa đảo hiếm khi tự dặn nạn nhân đừng đưa mã cho ai.",
         "weight": 22,
@@ -280,7 +315,7 @@ NEGATIVE_RULES: list[dict] = [
     },
     {
         "id": "thong_bao_giao_dich",
-        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao", "giuc_chuyen_tien"),
+        "voided_by": ("doi_thong_tin", "ten_mien_gia_mao", "giuc_chuyen_tien", "mao_danh_nguoi_than", "bhxh_luong_huu_gia_mao"),
         "label": "Định dạng thông báo giao dịch",
         "advice": "Dạng báo số dư, báo biến động — thông tin một chiều, không đòi hỏi hành động.",
         "weight": 14,
@@ -345,9 +380,10 @@ def _has_trusted_domain(lowered: str) -> bool:
 
 # ── Hàm chính ────────────────────────────────────────────────────────────────
 def _is_negated(flat: str, start: int) -> bool:
-    """Có cụm phủ định ngay trước vị trí khớp không?"""
-    window = flat[max(0, start - NEGATION_WINDOW):start]
-    return any(cue in window for cue in NEGATION_CUES)
+    """Có cụm phủ định/khuyến cáo ngay trước vị trí khớp trong cùng một câu không?"""
+    prefix = flat[max(0, start - NEGATION_WINDOW):start]
+    same_sentence = re.split(r"[.!?]", prefix)[-1]
+    return any(cue in same_sentence for cue in NEGATION_CUES)
 
 
 def analyze(text: str) -> dict:

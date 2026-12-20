@@ -191,6 +191,44 @@ SAMPLES: list[tuple[str, str, str]] = [
         "qua so hotline de xac thuc tai khoan gap trong 15 phut.",
         "dang_ngo",
     ),
+
+    # ── G. Tin giả & lừa đảo đặc thù nhắm vào người lớn tuổi ─────────────────
+    (
+        "G1 giả mạo BHXH lương hưu",
+        "Cơ quan Bảo hiểm xã hội thông báo: Sổ lương hưu và thẻ BHYT của bác chưa đồng bộ CCCD. "
+        "Đề nghị kết bạn Zalo cán bộ hỗ trợ để cập nhật ngay tại http://bhxh-hotro.top tránh bị tạm dừng chi trả lương hưu.",
+        "nguy_hiem",
+    ),
+    (
+        "G2 thuốc lá chữa dứt tiểu đường",
+        "Tin vui cho các bác cao tuổi bị tiểu đường lâu năm: Bài thuốc bí truyền từ lá rừng giúp chữa khỏi dứt điểm tiểu đường "
+        "chỉ sau 1 liệu trình, bỏ hẳn thuốc tây và insulin, hiệu quả 100% không cần đến bệnh viện.",
+        "dang_ngo",
+    ),
+    (
+        "G3 giả danh con cháu cấp cứu",
+        "Bố ơi con đây, điện thoại con bị hỏng nên mượn máy bạn nhắn. Con đang cấp cứu trong viện cần gấp 20 triệu đóng viện phí, "
+        "bố chuyển khoản gấp giúp con nhé, bố đừng gọi lại số này vì phòng cấp cứu không cho nghe máy.",
+        "nguy_hiem",
+    ),
+    (
+        "G4 tặng quà hội người cao tuổi thu phí",
+        "Chương trình tri ân Hội Người Cao Tuổi: Chúc mừng bác trúng thưởng 1 hộp sữa non xương khớp và máy đo huyết áp miễn phí. "
+        "Bác vui lòng chuyển khoản ngay phí hồ sơ và vận chuyển 450.000đ trong hôm nay để nhận quà.",
+        "nguy_hiem",
+    ),
+    (
+        "G5 khuyến cáo BHXH thật",
+        "Bảo hiểm xã hội Việt Nam (https://baohiemxahoi.gov.vn) khuyến cáo người dân cảnh giác: Cơ quan BHXH không bao giờ yêu cầu "
+        "người hưởng lương hưu kết bạn Zalo cá nhân hay cung cấp mã OTP để cập nhật ứng dụng VssID.",
+        "binh_thuong",
+    ),
+    (
+        "G6 mời khám sức khỏe người cao tuổi thật",
+        "Trạm Y tế phường thông báo: Kính mời các bác từ 60 tuổi trở lên đến Trạm Y tế khám sức khỏe định kỳ miễn phí vào 7h30 sáng thứ Năm. "
+        "Các bác nhớ nhịn ăn sáng để xét nghiệm đường huyết.",
+        "binh_thuong",
+    ),
 ]
 
 

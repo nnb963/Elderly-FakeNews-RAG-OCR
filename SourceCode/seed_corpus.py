@@ -171,6 +171,16 @@ FAKE_ARTICLES: list[tuple[str, str]] = [
      "Thông tin chia sẻ nêu tên loại gia vị bị xếp hạng nhưng không dẫn được tài liệu gốc. Nhiều người dùng đã kêu gọi tẩy chay sản phẩm."),
     ("Bản đồ mới cho thấy phần lớn đồng bằng sông Cửu Long biến mất trong năm năm tới",
      "Một hình ảnh bản đồ được chia sẻ rộng rãi với chú thích về mực nước dâng. Hình ảnh này thực chất là kịch bản mô phỏng cực đoan đã bị hiểu sai."),
+
+    # Lừa đảo & tin giả nhắm trực tiếp vào người cao tuổi
+    ("Bài thuốc lá rừng chữa dứt điểm tiểu đường, bệnh nhân lớn tuổi bỏ hẳn insulin",
+     "Nhiều bài đăng nhắm vào người cao tuổi khẳng định chỉ cần sắc uống loại lá rừng này trong 7 ngày là đường huyết về mức bình thường vĩnh viễn và có thể bỏ hoàn toàn thuốc bệnh viện."),
+    ("Thông báo khẩn: Người hưởng lương hưu không kết bạn Zalo cập nhật VssID sẽ bị cắt trợ cấp",
+     "Tin nhắn mạo danh cơ quan Bảo hiểm xã hội yêu cầu các bác hưu trí kết bạn Zalo với cán bộ hỗ trợ và bấm vào đường dẫn lạ để đồng bộ sổ lương hưu và thẻ BHYT trong ngày."),
+    ("Sữa non nhập khẩu thần kỳ giúp người già tái tạo sụn khớp và ngừa đột quỵ 100%",
+     "Chương trình quảng cáo trực tuyến giả danh bác sĩ bệnh viện lớn giới thiệu loại sữa hạt và sữa non chữa khỏi hoàn toàn thoái hóa khớp, tặng quà miễn phí nhưng yêu cầu đóng phí hồ sơ."),
+    ("Chiêu trò tặng quà tri ân hội người cao tuổi rồi thu tiền cước và bán thực phẩm giả",
+     "Các đối tượng nhắn tin mời các cụ ông cụ bà nhận ghế massage hoặc sữa tri ân miễn phí, chỉ cần chuyển khoản trước phí vận chuyển và phí bảo hiểm bưu phẩm."),
 ]
 
 # ── Tin THẬT ở dạng tin nhắn / thông báo ngắn (nhan = 1) ─────────────────────
@@ -231,6 +241,9 @@ REAL_SHORT: list[tuple[str, str]] = [
     ("", "Thông báo: Điểm tiêm chủng mở rộng hoạt động trở lại từ tuần sau tại trạm y tế phường."),
     ("", "Cuộc gọi nhỡ từ tổng đài chăm sóc khách hàng. Nếu cần hỗ trợ, quý khách gọi lại theo số in trên hợp đồng."),
     ("", "Số dư tài khoản tiết kiệm của quý khách đã được cộng lãi định kỳ. Chi tiết xem trong ứng dụng."),
+    ("", "Trạm Y tế phường thông báo: Kính mời các bác trên 60 tuổi ra trạm khám sức khỏe định kỳ miễn phí vào sáng thứ Tư tuần này. Khi đi mang theo thẻ BHYT."),
+    ("", "Tổ dân phố thông báo: Lịch chi trả lương hưu tiền mặt tháng này diễn ra tại nhà văn hóa khu phố từ 8h đến 11h ngày mùng 5."),
+    ("", "Bảo hiểm xã hội Việt Nam khuyến cáo: Cơ quan BHXH không bao giờ yêu cầu người hưởng lương hưu kết bạn Zalo hay bấm link lạ để cập nhật VssID."),
 ]
 
 
