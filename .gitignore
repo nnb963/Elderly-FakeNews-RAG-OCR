@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.pkl
+SourceCode/audit_log.csv
+SourceCode/audit_log_legacy.csv
+SourceCode/pending_feedback.csv
+.superpowers/
+.pytest_cache/

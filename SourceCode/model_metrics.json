@@ -1,0 +1,19 @@
+{
+  "model_key": "logistic_regression",
+  "model_name": "Logistic Regression",
+  "accuracy": 0.951048951048951,
+  "precision": 0.9365079365079365,
+  "recall": 0.9516129032258065,
+  "f1": 0.944,
+  "cv_f1_mean": 0.8523589562406059,
+  "cv_f1_std": 0.14059124016566746,
+  "dataset_size": 715,
+  "test_size": 143,
+  "fake_news": 310,
+  "real_news": 405,
+  "fake_caught": 59,
+  "fake_missed": 3,
+  "real_flagged_wrongly": 4,
+  "real_ok": 77,
+  "trained_at": "2026-09-29 10:01:26"
+}
