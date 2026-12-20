@@ -1,12 +1,15 @@
 """
-llm_engine.py — Che thông tin cá nhân và gọi LLM (Ollama) để phân tích sâu
+llm_engine.py — Che thông tin cá nhân, kết hợp bằng chứng RAG với LLM và giải thích cho người lớn tuổi
 
-Thay đổi so với bản cũ:
-  - Giọng văn trung tính, dùng cho mọi người đọc
-  - Cấu hình qua biến môi trường (OLLAMA_URL, OLLAMA_MODEL)
-  - Trả về dict có cấu trúc thay vì chuỗi Markdown dựng sẵn → giao diện tự vẽ
-  - Hỏng LLM không còn làm hỏng kết quả: có trạng thái "unavailable" rõ ràng
-  - LLM được phép nêu ý kiến riêng để đối chiếu với ML, thay vì chỉ diễn giải lại
+Đặc điểm nâng cấp:
+  - Che thông tin cá nhân (EMAIL, SĐT, CCCD/CMND, STK) trước mọi bước phân tích.
+  - Đưa bằng chứng đối chiếu từ kho tri thức chính thống (RAG) vào prompt để LLM
+    giải thích dựa trên căn cứ xác thực (Grounded Generation), trích dẫn rõ nguồn.
+  - Hỗ trợ song song Local Ollama (`LLM_PROVIDER=ollama`) và Gemini API (`LLM_PROVIDER=gemini`).
+  - Giọng văn ấm áp, lễ phép, câu ngắn rõ ràng dành cho người cao tuổi (xưng "Bác"),
+    tránh từ ngữ gây hoảng loạn và luôn có hướng dẫn hành động an toàn cụ thể.
+  - Luôn có bộ sinh giải thích tiếng Việt tự nhiên dự phòng (`build_offline_explanation`)
+    khi chạy hoàn toàn offline hoặc không có máy chủ LLM.
 """
 
 from __future__ import annotations
@@ -14,37 +17,52 @@ from __future__ import annotations
 import json
 import os
 import re
+from typing import TYPE_CHECKING
 
 import requests
 
+import system_config
+
+if TYPE_CHECKING:
+    from rag_engine import RagMatch
+    from rules_engine import Signal
+
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
 MODEL_NAME = os.getenv("OLLAMA_MODEL", "gemma:7b")
-TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "60"))
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "45"))
 
-SYSTEM_PROMPT = """Bạn là chuyên gia phân tích tin giả và tin nhắn lừa đảo tại Việt Nam.
+
+def _build_system_prompt(elderly_mode: bool, pronoun: str = "Bác") -> str:
+    addressing = (
+        f'Viết bằng tiếng Việt gần gũi, lễ phép, câu ngắn gọn dễ hiểu dành cho người lớn tuổi; '
+        f'xưng hô là "{pronoun}", tuyệt đối không dùng từ ngữ hù dọa gây hoang mang.'
+        if elderly_mode
+        else 'Viết bằng tiếng Việt rõ ràng, xưng hô trung tính ("bạn"), không dùng từ ngữ hù dọa.'
+    )
+    return f"""Bạn là trợ lý kiểm chứng tin giả và bảo vệ người dân trước lừa đảo trực tuyến tại Việt Nam.
 
 Bạn nhận được:
-- Một đoạn văn bản cần đánh giá (đã được che thông tin cá nhân)
-- Kết quả sơ bộ của một mô hình học máy
-- Danh sách dấu hiệu đáng ngờ do bộ luật phát hiện
+- Đoạn văn bản cần kiểm tra (đã che thông tin cá nhân)
+- Kết quả sơ bộ của mô hình học máy
+- Danh sách dấu hiệu do bộ luật phát hiện
+- Các bằng chứng đối chiếu từ kho tri thức cơ quan chính thống (RAG) nếu có
 
 Nhiệm vụ:
-1. Đưa ra đánh giá độc lập của riêng bạn. Nếu bạn không đồng ý với mô hình
-   học máy, cứ nói thẳng — sự bất đồng là thông tin hữu ích cho người đọc.
-2. Giải thích ngắn gọn, cụ thể, chỉ ra chi tiết nào trong văn bản khiến bạn
-   kết luận như vậy. Không nói chung chung.
-3. Đưa ra hành động nên làm tiếp theo.
+1. Đưa ra đánh giá độc lập. Nếu có bằng chứng từ kho tri thức chính thống (Bộ Y tế, BHXH Việt Nam, Cục ATTT, Ngân hàng Nhà nước...), hãy ưu tiên dựa vào căn cứ đó và nêu rõ tên cơ quan trong phần lý do.
+2. Giải thích cụ thể chi tiết nào trong tin khiến tin đó đáng ngờ hoặc an toàn.
+3. Đưa ra lời khuyên hành động thực tế, an toàn tiếp theo (ví dụ: không bấm link, không chuyển tiền vội, gọi điện hỏi con cháu hoặc số tổng đài chính thức).
 
-Viết bằng tiếng Việt, xưng hô trung tính ("bạn"), không dùng từ ngữ hù dọa.
+{addressing}
 
-Chỉ trả về JSON đúng định dạng sau, không kèm chữ nào khác:
-{
+Chỉ trả về JSON đúng định dạng sau, không kèm bất kỳ chữ nào ngoài JSON:
+{{
   "danh_gia": "lua_dao" | "dang_ngo" | "binh_thuong",
   "do_tin_cay": 0.0,
   "ly_do": "...",
   "loi_khuyen": "...",
   "do_nguy_hiem": 1
-}
+}}
 do_nguy_hiem là số nguyên từ 1 đến 5. do_tin_cay là số thực từ 0 đến 1."""
 
 
@@ -79,81 +97,205 @@ def mask_personal_info(text: str) -> str:
     return text
 
 
+def _active_provider() -> str:
+    explicit = os.getenv("LLM_PROVIDER", "").strip().lower()
+    if explicit in ("ollama", "gemini"):
+        return explicit
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        return "gemini"
+    return "ollama"
+
+
 def is_available() -> bool:
-    """Kiểm tra nhanh xem Ollama có đang chạy không (dùng cho chỉ báo trạng thái)."""
+    """Kiểm tra nhanh xem LLM (Gemini API hoặc Ollama local) có sẵn sàng không."""
+    provider = _active_provider()
+    if provider == "gemini":
+        return bool(os.getenv("GEMINI_API_KEY", "").strip())
     try:
         base = OLLAMA_URL.split("/api/")[0]
-        r = requests.get(f"{base}/api/tags", timeout=3)
+        r = requests.get(f"{base}/api/tags", timeout=2)
         return r.status_code == 200
     except Exception:
         return False
 
 
-# ── Gọi LLM ──────────────────────────────────────────────────────────────────
+def _format_rag_context(rag_matches: list[RagMatch] | None) -> tuple[str, list[str]]:
+    if not rag_matches:
+        return "Không có tài liệu trùng khớp trong kho tri thức.", []
+
+    blocks: list[str] = []
+    cited: list[str] = []
+    for idx, m in enumerate(rag_matches, start=1):
+        blocks.append(
+            f"[{idx}] Nguồn: {m.source_name} ({m.source_url}) | Phân loại: {m.category}\n"
+            f"    Tiêu đề: {m.title}\n"
+            f"    Kiểm chứng: {m.fact_summary}\n"
+            f"    Khuyến nghị: {m.elderly_advice}"
+        )
+        cite_str = f"{m.source_name} ({m.source_url})"
+        if cite_str not in cited:
+            cited.append(cite_str)
+    return "\n".join(blocks), cited
+
+
+def build_offline_explanation(
+    level: str,
+    signals: list[Signal],
+    safe_signals: list[Signal],
+    rag_matches: list[RagMatch],
+    elderly_mode: bool = True,
+) -> dict:
+    """
+    Tổng hợp lời giải thích và lời khuyên dễ hiểu bằng tiếng Việt ngay cả khi
+    không có kết nối tới Ollama hay Cloud LLM.
+    """
+    cfg = system_config.load_config()
+    pronoun = str(cfg.get("persona_pronoun", "Bác")) if elderly_mode else "Bạn"
+    cited: list[str] = []
+    reasons: list[str] = []
+    advices: list[str] = []
+
+    for m in rag_matches[:2]:
+        cite_str = f"{m.source_name} ({m.source_url})"
+        if cite_str not in cited:
+            cited.append(cite_str)
+        reasons.append(f"Theo thông tin đối chiếu từ {m.source_name}: {m.fact_summary}")
+        if m.elderly_advice:
+            advices.append(m.elderly_advice)
+
+    if signals:
+        top_labels = ", ".join(s.label.lower() for s in signals[:3])
+        reasons.append(f"Hệ thống phát hiện các dấu hiệu đáng chú ý trong nội dung: {top_labels}.")
+        if not advices and signals[0].advice:
+            advices.append(signals[0].advice)
+
+    if safe_signals and level == "binh_thuong":
+        safe_labels = ", ".join(s.label.lower() for s in safe_signals[:2])
+        reasons.append(f"Tin có dấu hiệu hợp lệ: {safe_labels}.")
+
+    if not reasons:
+        if level == "nguy_hiem":
+            reasons.append("Nội dung có văn phong và đặc điểm rất giống các mẫu tin giả hoặc lừa đảo đã ghi nhận.")
+        elif level == "dang_ngo":
+            reasons.append("Nội dung có một số điểm chưa rõ nguồn gốc xác thực, cần kiểm tra thêm.")
+        else:
+            reasons.append("Hiện chưa phát hiện dấu hiệu lừa đảo hay thông tin sai lệch rõ rệt trong nội dung này.")
+
+    if not advices:
+        if level == "nguy_hiem":
+            advices.append(
+                f"{pronoun} bình tĩnh, tuyệt đối chưa bấm vào đường link lạ, chưa chuyển tiền và nên gọi hỏi con cháu hoặc cơ quan chính thức để xác minh."
+            )
+        elif level == "dang_ngo":
+            advices.append(
+                f"{pronoun} chưa nên làm theo hay chia sẻ vội, hãy hỏi thêm ý kiến người thân hoặc kiểm tra trên báo chính thống."
+            )
+        else:
+            advices.append(
+                f"{pronoun} vẫn nên giữ nguyên tắc không bao giờ cung cấp mã OTP hay mật khẩu ngân hàng cho bất kỳ ai."
+            )
+    elif elderly_mode and pronoun not in " ".join(advices):
+        advices[0] = f"{pronoun} lưu ý: {advices[0]}"
+
+    return {
+        "ly_do": " ".join(reasons).strip(),
+        "loi_khuyen": " ".join(advices[:2]).strip(),
+        "cited_sources": cited,
+        "is_offline_fallback": True,
+    }
+
+
+def _parse_llm_json(raw_text: str, cited_sources: list[str], provider: str) -> dict:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    data = json.loads(cleaned)
+
+    danh_gia = data.get("danh_gia", "dang_ngo")
+    if danh_gia not in ("lua_dao", "dang_ngo", "binh_thuong"):
+        danh_gia = "dang_ngo"
+
+    return {
+        "ok": True,
+        "danh_gia": danh_gia,
+        "do_tin_cay": _clamp_float(data.get("do_tin_cay", 0.5)),
+        "ly_do": str(data.get("ly_do", "")).strip(),
+        "loi_khuyen": str(data.get("loi_khuyen", "")).strip(),
+        "do_nguy_hiem": max(1, min(5, int(data.get("do_nguy_hiem", 3)))),
+        "cited_sources": cited_sources,
+        "provider": provider,
+        "is_offline_fallback": False,
+    }
+
+
 def analyze_news(
     masked_text: str,
     ml_label: int,
     ml_confidence: float,
     rule_signals: list[str] | None = None,
+    rag_matches: list[RagMatch] | None = None,
+    elderly_mode: bool = True,
 ) -> dict:
     """
-    Gọi LLM phân tích sâu.
-
-    Trả về dict:
-        ok         : bool — LLM có trả lời hợp lệ không
-        danh_gia   : "lua_dao" | "dang_ngo" | "binh_thuong"
-        do_tin_cay : 0.0 - 1.0
-        ly_do      : str
-        loi_khuyen : str
-        do_nguy_hiem : 1 - 5
-        error      : str (khi ok = False)
+    Gọi LLM phân tích sâu dựa trên kết quả ML + dấu hiệu Luật + bằng chứng RAG.
     """
+    cfg = system_config.load_config()
+    pronoun = str(cfg.get("persona_pronoun", "Bác"))
+    system_prompt = _build_system_prompt(elderly_mode=elderly_mode, pronoun=pronoun)
+
     ml_text = {0: "có dấu hiệu giả/lừa đảo", 1: "có vẻ là tin thật"}.get(
         ml_label, "không xác định"
     )
     signals = ", ".join(rule_signals) if rule_signals else "không có"
+    rag_block, cited_sources = _format_rag_context(rag_matches)
 
     user_content = (
         f"Kết quả mô hình học máy: {ml_text} (độ tự tin {ml_confidence:.2f})\n"
-        f"Dấu hiệu bộ luật phát hiện: {signals}\n\n"
+        f"Dấu hiệu bộ luật phát hiện: {signals}\n"
+        f"Bằng chứng đối chiếu từ kho tri thức chính thống (RAG):\n{rag_block}\n\n"
         f"Văn bản cần đánh giá:\n\"\"\"\n{masked_text}\n\"\"\""
     )
 
-    payload = {
-        "model": MODEL_NAME,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_content},
-        ],
-        "stream": False,
-        "format": "json",
-        "options": {"temperature": 0.0},
-    }
-
+    provider = _active_provider()
     try:
+        if provider == "gemini":
+            api_key = os.getenv("GEMINI_API_KEY", "").strip()
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={api_key}"
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"parts": [{"text": user_content}]}],
+                "generationConfig": {
+                    "temperature": 0.0,
+                    "responseMimeType": "application/json",
+                },
+            }
+            response = requests.post(url, json=payload, timeout=TIMEOUT)
+            response.raise_for_status()
+            candidates = response.json().get("candidates", [])
+            content = candidates[0]["content"]["parts"][0]["text"]
+            return _parse_llm_json(content, cited_sources, f"gemini ({GEMINI_MODEL})")
+
+        payload = {
+            "model": MODEL_NAME,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.0},
+        }
         response = requests.post(OLLAMA_URL, json=payload, timeout=TIMEOUT)
         response.raise_for_status()
         content = response.json()["message"]["content"]
-        data = json.loads(content)
-
-        danh_gia = data.get("danh_gia", "dang_ngo")
-        if danh_gia not in ("lua_dao", "dang_ngo", "binh_thuong"):
-            danh_gia = "dang_ngo"
-
-        return {
-            "ok": True,
-            "danh_gia": danh_gia,
-            "do_tin_cay": _clamp_float(data.get("do_tin_cay", 0.5)),
-            "ly_do": str(data.get("ly_do", "")).strip(),
-            "loi_khuyen": str(data.get("loi_khuyen", "")).strip(),
-            "do_nguy_hiem": max(1, min(5, int(data.get("do_nguy_hiem", 3)))),
-        }
+        return _parse_llm_json(content, cited_sources, f"ollama ({MODEL_NAME})")
 
     except requests.exceptions.ConnectionError:
-        return _failed("Không kết nối được Ollama. Chạy `ollama serve` rồi thử lại.")
+        return _failed("Không kết nối được máy chủ LLM cục bộ (Ollama).")
     except requests.exceptions.Timeout:
         return _failed(f"LLM không phản hồi trong {TIMEOUT} giây.")
-    except (KeyError, json.JSONDecodeError, ValueError):
+    except (KeyError, IndexError, json.JSONDecodeError, ValueError):
         return _failed("LLM trả về dữ liệu không đúng định dạng JSON.")
     except Exception as e:
         return _failed(str(e))
@@ -167,6 +309,9 @@ def _failed(message: str) -> dict:
         "ly_do": "",
         "loi_khuyen": "",
         "do_nguy_hiem": 0,
+        "cited_sources": [],
+        "provider": "none",
+        "is_offline_fallback": True,
         "error": message,
     }
 
