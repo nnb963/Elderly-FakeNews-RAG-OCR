@@ -101,9 +101,9 @@ def mask_personal_info(text: str) -> str:
         "[CCCD_ĐÃ_ẨN]",
         text,
     )
-    # Số tài khoản ngân hàng khi đứng gần từ khóa ngân hàng
+    # Số tài khoản ngân hàng khi đứng gần từ khóa ngân hàng (hỗ trợ cả có dấu & không dấu)
     text = re.sub(
-        r"(?i)(?:tài khoản|số tk|stk|chuyển khoản|banking|ngân hàng|vietcombank|vcb"
+        r"(?i)(?:tài khoản|tai khoan|số tk|so tk|stk|chuyển khoản|chuyen khoan|banking|ngân hàng|ngan hang|vietcombank|vcb"
         r"|techcombank|bidv|agribank|mbbank|vpbank|acb|sacombank|vietinbank|tpbank)"
         r".{0,50}?(?<!\d)(\d{9,19})(?!\d)",
         lambda m: m.group(0).replace(m.group(1), "[STK_ĐÃ_ẨN]"),

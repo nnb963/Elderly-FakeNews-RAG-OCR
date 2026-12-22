@@ -276,12 +276,13 @@ DEMO_IMAGE_LABELS = [
     ("02_tin_gia_thuoc_tieu_duong.png", "Ảnh 2: Thuốc chữa tiểu đường"),
     ("03_sms_otp_ngan_hang_that.png", "Ảnh 3: OTP ngân hàng thật"),
     ("04_scam_mao_danh_con_chau.png", "Ảnh 4: Giả con cháu cấp cứu"),
+    ("05_scam_co_thong_tin_ca_nhan_pii.png", "Ảnh 5: Lừa đảo có SĐT/CCCD/STK"),
 ]
 
 
 def _ensure_demo_images() -> str:
     demo_dir = generate_demo_images.DEFAULT_OUT_DIR
-    if not os.path.isdir(demo_dir) or len(os.listdir(demo_dir)) < 4:
+    if not os.path.isdir(demo_dir) or len(os.listdir(demo_dir)) < len(DEMO_IMAGE_LABELS):
         generate_demo_images.generate_demo_images(demo_dir)
     return demo_dir
 
@@ -534,17 +535,20 @@ with tab_img:
             }
             st.session_state.verdict = None
 
-    st.caption("Hoặc bấm chọn 1 trong 4 ảnh chụp màn hình mẫu dưới đây để thử nhanh:")
+    st.caption("Hoặc bấm chọn 1 trong 5 ảnh chụp màn hình mẫu dưới đây để thử nhanh:")
     _ensure_demo_images()
-    dcols = st.columns(4)
-    for idx, (fname, btn_label) in enumerate(DEMO_IMAGE_LABELS):
-        dcols[idx].button(
-            btn_label,
-            key=f"demo_img_{idx}",
-            on_click=_load_demo_image,
-            args=(fname,),
-            width="stretch",
-        )
+    for row_slice in ((0, 3), (3, 5)):
+        slice_items = DEMO_IMAGE_LABELS[row_slice[0] : row_slice[1]]
+        dcols = st.columns(len(slice_items))
+        for col_idx, (fname, btn_label) in enumerate(slice_items):
+            global_idx = row_slice[0] + col_idx
+            dcols[col_idx].button(
+                btn_label,
+                key=f"demo_img_{global_idx}",
+                on_click=_load_demo_image,
+                args=(fname,),
+                width="stretch",
+            )
 
     meta = st.session_state.ocr_meta
     if meta:

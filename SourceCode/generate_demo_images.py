@@ -62,6 +62,18 @@ DEMO_CARDS: list[dict[str, str]] = [
             "me chuyen khoan gap giup con nhe, me dung goi lai so nay."
         ),
     },
+    {
+        "filename": "05_scam_co_thong_tin_ca_nhan_pii.png",
+        "header": "Tin nhan Zalo • Doi Ho tro Ho so Huu tri",
+        "badge": "DEMO CHE THONG TIN CA NHAN (PII)",
+        "accent": "#B3261E",
+        "body": (
+            "THONG BAO KHAN TU BAO HIEM XA HOI:\n"
+            "Ho so luong huu cua bac Nguyen Van An (CCCD 079052001234, SDT 0912345678) dang bi tam khoa.\n"
+            "De mo khoa, bac chuyen khoan phi xac minh 500.000d vao STK Vietcombank 1038689999123, "
+            "gui bien lai ve email hotro.bhxh247@gmail.com hoac nhap ma OTP tai http://bhxh-xacminh.top truoc 17h hom nay."
+        ),
+    },
 ]
 
 
@@ -95,7 +107,10 @@ def generate_demo_images(output_dir: str | None = None) -> list[str]:
 
     created: list[str] = []
     for card in DEMO_CARDS:
-        width, height = 960, 460
+        wrapped_paragraphs = [textwrap.wrap(p, width=54) for p in card["body"].split("\n")]
+        total_lines = sum(len(lines) for lines in wrapped_paragraphs)
+        width = 960
+        height = max(460, 148 + total_lines * 42)
         img = Image.new("RGB", (width, height), color=(244, 246, 250))
         draw = ImageDraw.Draw(img)
 
@@ -106,8 +121,8 @@ def generate_demo_images(output_dir: str | None = None) -> list[str]:
 
         # Nội dung tin nhắn rõ nét để kiểm thử OCR
         y = 106
-        for paragraph in card["body"].split("\n"):
-            for line in textwrap.wrap(paragraph, width=54):
+        for lines in wrapped_paragraphs:
+            for line in lines:
                 draw.text((52, y), line, fill=(20, 28, 40), font=font_body)
                 y += 40
             y += 6
