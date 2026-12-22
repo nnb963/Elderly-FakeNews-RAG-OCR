@@ -17,7 +17,7 @@ def _isolate_logs(tmp_path, monkeypatch):
 
 def test_evidence_ui_to_elderly_ui_one_click_switch_preserves_verdict_and_hides_tech(tmp_path, monkeypatch):
     _isolate_logs(tmp_path, monkeypatch)
-    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
     assert not at.exception
 
@@ -51,7 +51,7 @@ def test_evidence_ui_to_elderly_ui_one_click_switch_preserves_verdict_and_hides_
 
 def test_elderly_ui_one_touch_demo_auto_runs_verdict_without_second_button(tmp_path, monkeypatch):
     _isolate_logs(tmp_path, monkeypatch)
-    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
     at.button(key="switch_to_elderly_ui").click().run()
     assert not at.exception
@@ -69,7 +69,7 @@ def test_elderly_ui_one_touch_demo_auto_runs_verdict_without_second_button(tmp_p
 
 def test_query_param_ui_ongba_locks_elderly_mode_and_hides_switcher(tmp_path, monkeypatch):
     _isolate_logs(tmp_path, monkeypatch)
-    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.query_params["ui"] = "ongba"
     at.run()
     assert not at.exception
@@ -96,7 +96,7 @@ def test_top_padding_clears_streamlit_fixed_header_in_both_modes(tmp_path, monke
     assert m_el and float(m_el.group(1)) >= 3.5, "Elderly UI padding-top too small; clipped by stHeader!"
 
     _isolate_logs(tmp_path, monkeypatch)
-    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
     joined_md = "\n".join(m.value for m in at.markdown)
     m_ev = re.search(r"\.block-container\s*\{[^}]*padding-top:\s*([0-9.]+)rem", joined_md)

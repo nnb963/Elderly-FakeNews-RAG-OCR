@@ -76,7 +76,8 @@ def test_important_2_gemini_key_sent_in_header_and_redacted_from_errors():
     assert "secret-api-key-12345" not in res["error"]
 
 
-def test_important_3_first_offline_call_and_is_available_complete_under_one_second():
+def test_important_3_first_offline_call_and_is_available_complete_under_one_second(monkeypatch):
+    monkeypatch.setattr(llm_engine, "OLLAMA_URL", "http://127.0.0.1:65432/api/chat")
     llm_engine.reset_circuit_breaker()
     t0 = time.perf_counter()
     v = verdict.check("CỤC ĐƯỜNG BỘ thông báo phạt nguội tại http://phatnguoi.gov-vn.info", force_llm=True)
@@ -90,6 +91,7 @@ def test_important_3_first_offline_call_and_is_available_complete_under_one_seco
     assert dt_check < 1.0, f"First offline verdict.check took {dt_check:.3f}s (>= 1.0s)"
     assert avail is False
     assert dt_avail < 0.5, f"is_available() stalled for {dt_avail:.3f}s"
+    llm_engine.reset_circuit_breaker()
 
 
 def test_important_4_benign_khong_ro_and_nguoi_dung_do_not_bypass_scam_rules_or_intent():

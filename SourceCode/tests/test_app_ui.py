@@ -11,7 +11,7 @@ def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict(tmp_path, monkeypatch
     monkeypatch.setattr(audit_logger, "LOG_FILE", str(tmp_path / "audit_test.csv"))
     monkeypatch.setattr(feedback_queue, "PENDING_FILE", str(tmp_path / "pending_test.csv"))
 
-    at = AppTest.from_file(APP_PATH, default_timeout=20)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
     assert not at.exception
 

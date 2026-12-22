@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from rules_engine import Signal
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "gemma:7b")
+MODEL_NAME = os.getenv("OLLAMA_MODEL", "gemma2:2b")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "45"))
 CONNECT_TIMEOUT = 0.35
@@ -315,7 +315,7 @@ def analyze_news(
             ],
             "stream": False,
             "format": "json",
-            "options": {"temperature": 0.0},
+            "options": {"temperature": 0.0, "num_predict": 240},
         }
         response = requests.post(OLLAMA_URL, json=payload, timeout=(CONNECT_TIMEOUT, TIMEOUT))
         response.raise_for_status()

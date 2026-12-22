@@ -56,7 +56,7 @@ cd SourceCode
 
 ### Tùy chọn kết nối LLM / Vision nâng cao (không bắt buộc)
 Không cần mạng hay khóa API, hệ thống vẫn chạy đầy đủ bằng `RapidOCR` cục bộ + `Lớp Luật` + `Học máy` + `RAG cục bộ` + `Bộ giải thích Offline`.
-- **Dùng Ollama cục bộ:** `ollama pull gemma:7b` và chạy `ollama serve`.
+- **Dùng Ollama cục bộ:** `ollama pull gemma2:2b` và chạy `ollama serve`.
 - **Dùng Gemini API:** Đặt biến môi trường `GEMINI_API_KEY=<key>` (văn bản luôn được che PII trước khi gửi).
 
 ---
