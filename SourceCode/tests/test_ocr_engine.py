@@ -55,3 +55,21 @@ def test_pii_demo_image_extracts_and_masks_all_four_pii_types():
     assert "079052001234" not in masked
     assert "1038689999123" not in masked
 
+
+def test_rapidocr_restores_spaces_on_all_demo_images_without_fused_lines():
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = sorted(generate_demo_images.generate_demo_images(tmp))
+        texts = {}
+        for p in paths:
+            with open(p, "rb") as f:
+                res = ocr_engine.extract_text_from_image(f.read())
+            assert res.ok is True
+            texts[os.path.basename(p)] = res.text
+            non_url = [tok for tok in res.text.split() if "://" not in tok and "@" not in tok]
+            assert all(len(tok) <= 16 for tok in non_url), f"Fused token in {p}: {non_url}"
+
+    assert "THONG BAO KHAN TU BAO HIEM XA HOI" in texts["05_scam_co_thong_tin_ca_nhan_pii.png"]
+    assert "Tin nhan Zalo" in texts["05_scam_co_thong_tin_ca_nhan_pii.png"]
+    assert "TIN VUI CHO CAC BAC TIEU DUONG" in texts["02_tin_gia_thuoc_tieu_duong.png"]
+
+

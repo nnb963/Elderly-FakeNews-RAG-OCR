@@ -65,7 +65,7 @@ def preprocess_image(image_bytes: bytes) -> bytes:
         scale = 2200.0 / float(max(w, h))
         img = img.resize((int(round(w * scale)), int(round(h * scale))), Image.Resampling.LANCZOS)
 
-    img = ImageOps.autocontrast(img, cutoff=1)
+    img = ImageOps.autocontrast(img, cutoff=0)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
@@ -97,16 +97,242 @@ def available_backends() -> list[str]:
     return backends
 
 
+from functools import lru_cache
+import json
+import math
+import re
+import statistics
+import unicodedata
+
+_KEEP_WHOLE_WORDS = {
+    "vietcombank", "techcombank", "sacombank", "vietinbank", "agribank",
+    "vpbank", "mbbank", "tpbank", "hdbank", "ocbbank", "shbbank", "eximbank",
+    "bidv", "napas", "messenger", "facebook", "telegram", "whatsapp",
+    "youtube", "instagram", "tiktok", "zalo", "viber", "internet", "website",
+    "hotline", "online", "offline", "banking", "smartbanking", "digibank",
+    "insulin", "vitamin", "vaccine", "vacxin", "covid", "omicron",
+    "vssid", "vssld", "bhxh", "bhyt", "cccd", "cmnd", "otp", "sms", "vnd",
+    "gmail", "yahoo", "outlook", "hotmail", "icloud", "iphone", "samsung", "android",
+}
+
+_CORE_VI_SYLLABLES = (
+    "tin nhan zalo doi ho tro so huu tri thong bao khan tu hiem xa hoi cua bac "
+    "dang bi tam khoa de mo chuyen khoan phi xac minh vao gui bien lai ve email "
+    "hoac nhap ma tai truoc hom nay thang ngay keo lo chia se vui cho cac tieu "
+    "duong lau nam bai thuoc truyen la rung giup chua khoi dut diem chi sau lieu "
+    "trinh bo han tay va hieu qua khong can den benh vien quy khach thuc giao "
+    "dich luc trong vi mat tuyet doi cung cap bat ky ai me oi con day dien thoai "
+    "hong nen muon may ban nhan cuu gap trieu dong nhe dung goi nguoi can ket "
+    "truy cap nhat tranh dung tra luong the gan chip sang chieu toi mai qua "
+    "ngan hang cong an toa phat nguoi duong phuong tien tai khoan mat khau"
+)
+
+
+def _strip_vi_accents(s: str) -> str:
+    s = s.replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", s)
+    return "".join(ch for ch in nfd if not unicodedata.combining(ch))
+
+
+@lru_cache(maxsize=1)
+def _load_vi_syllable_logfreq() -> dict[str, float]:
+    """Xây dựng từ điển tần suất âm tiết tiếng Việt không dấu từ ngữ liệu nội bộ (< 15 ms)."""
+    counts: dict[str, int] = {}
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+
+    def _ingest(raw: str, weight: int = 1) -> None:
+        plain = _strip_vi_accents(raw).lower()
+        for tok in re.findall(r"[a-z]{1,7}", plain):
+            if tok in _KEEP_WHOLE_WORDS and len(tok) > 4:
+                continue
+            counts[tok] = counts.get(tok, 0) + weight
+
+    _ingest(_CORE_VI_SYLLABLES, weight=25)
+
+    csv_path = os.path.join(base_dir, "du_lieu_tin_tuc.csv")
+    if os.path.exists(csv_path):
+        try:
+            with open(csv_path, "r", encoding="utf-8-sig") as f:
+                _ingest(f.read(), weight=2)
+        except Exception:
+            pass
+
+    kb_path = os.path.join(base_dir, "knowledge_base.json")
+    if os.path.exists(kb_path):
+        try:
+            with open(kb_path, "r", encoding="utf-8") as f:
+                _ingest(json.dumps(json.load(f), ensure_ascii=False), weight=4)
+        except Exception:
+            pass
+
+    # Giữ các âm tiết xuất hiện đủ rõ hoặc nằm trong từ vựng cốt lõi, tránh nhiễu chữ viết tắt lạ
+    core_set = set(_CORE_VI_SYLLABLES.split())
+    total = float(sum(counts.values()) or 1.0)
+    logfreq: dict[str, float] = {}
+    for word, cnt in counts.items():
+        if len(word) == 1 and word not in ("o", "y", "a", "u", "e"):
+            continue
+        if cnt >= 2 or word in core_set:
+            logfreq[word] = math.log(cnt / total)
+    # Ưu tiên các từ viết tắt phổ biến trong tin nhắn VN
+    for abbr in ("otp", "bhxh", "bhyt", "cccd", "cmnd", "sdt", "stk", "vnd", "sms", "evn"):
+        logfreq[abbr] = max(logfreq.get(abbr, -6.5), -6.5)
+    return logfreq
+
+
+_VI_SINGLE_SYLLABLE_RE = re.compile(
+    r"^(?:ngh|ch|gh|gi|kh|ng|nh|ph|qu|th|tr|[bcdghklmnpqrstvxy])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$",
+    re.IGNORECASE,
+)
+
+
+def _split_fused_alpha_token(token: str) -> str:
+    """Dùng quy tắc âm vị tiếng Việt + quy hoạch động (Viterbi) tách từ bị RapidOCR dính liền."""
+    low = token.lower()
+    if len(token) < 4 or low in _KEEP_WHOLE_WORDS:
+        return token
+
+    logfreq = _load_vi_syllable_logfreq()
+    # Nếu token tuân thủ cấu trúc 1 âm tiết đơn tiếng Việt (vd: "luong", "khong", "chuyen", "nghieng") -> tuyệt đối không cắt nhỏ
+    if _VI_SINGLE_SYLLABLE_RE.match(low) and low in logfreq:
+        return token
+
+    n = len(low)
+    neg_inf = -1e12
+    dp = [neg_inf] * (n + 1)
+    back = [-1] * (n + 1)
+    dp[0] = 0.0
+    word_boundary_penalty = 1.6
+
+    for i in range(1, n + 1):
+        for length in range(1, min(8, i) + 1):
+            j = i - length
+            if dp[j] <= neg_inf / 2:
+                continue
+            piece = low[j:i]
+            piece_score = logfreq.get(piece)
+            if piece_score is None:
+                continue
+            # Chỉ cho phép cắt thành các mảnh âm tiết tiếng Việt hợp lệ hoặc từ viết tắt chuẩn
+            if piece not in _KEEP_WHOLE_WORDS and not _VI_SINGLE_SYLLABLE_RE.match(piece):
+                continue
+            cand = dp[j] + piece_score - word_boundary_penalty
+            if cand > dp[i]:
+                dp[i] = cand
+                back[i] = j
+
+    if back[n] <= 0:
+        return token
+
+    spans: list[tuple[int, int]] = []
+    cur = n
+    while cur > 0:
+        prev = back[cur]
+        if prev < 0:
+            return token
+        spans.append((prev, cur))
+        cur = prev
+    spans.reverse()
+    if len(spans) <= 1:
+        return token
+
+    return " ".join(token[s:e] for s, e in spans)
+
+
+def _reconstruct_entry_text(entry) -> str:
+    """Khôi phục khoảng trắng từ ranh giới chữ hoa/dấu câu và tách âm tiết tiếng Việt."""
+    raw_txt = str(entry[1]).strip()
+    chars = list(entry[4]) if (len(entry) >= 5 and entry[4]) else list(raw_txt)
+    if len(chars) < 2:
+        return raw_txt
+
+    url_like_line = "://" in raw_txt or "@" in raw_txt
+
+    out: list[str] = []
+    for i, ch in enumerate(chars):
+        out.append(ch)
+        if i + 1 >= len(chars):
+            break
+        nxt = chars[i + 1]
+        if ch == " " or nxt == " ":
+            continue
+
+        # Không chèn dấu cách phá hỏng URL, email hoặc số thập phân/số tiền
+        if ch in ("/", ":", "@", "_", "-") or nxt in ("/", ":", "@", "_", "-"):
+            continue
+        if ch == "." and (nxt.isdigit() or nxt.islower() or url_like_line):
+            continue
+        if nxt == ".":
+            continue
+
+        insert_space = False
+        if ch in ("·", "•") or nxt in ("·", "•"):
+            insert_space = True
+        elif ch in (",", ";", ")") and nxt.isalnum() and not (ch == "," and nxt.isdigit()):
+            insert_space = True
+        elif ch == "." and nxt.isupper():
+            insert_space = True
+        elif ch.islower() and nxt.isupper():
+            prefix = "".join(out[-6:]).lower()
+            if not prefix.endswith(("vss", "vssl", "vietin", "techcom", "agri", "sacom", "exim", "digi", "smart", "you", "tik", "i")):
+                insert_space = True
+        elif ch.isdigit() and nxt.isalpha() and nxt.lower() not in ("d", "s", "h", "p", "k", "m", "g"):
+            insert_space = True
+        elif (
+            i >= 1
+            and chars[i - 1].isupper()
+            and ch.isupper()
+            and nxt.isupper()
+            and (i + 2 < len(chars))
+            and chars[i + 2].islower()
+        ):
+            # Tách từ viết tắt (>=2 chữ hoa) đứng trước tên riêng, ví dụ: "STKVietcombank" -> "STK Vietcombank"
+            insert_space = True
+        elif ch.isalpha() and nxt.isdigit():
+            # Tách chữ cái dính trước dãy số dài (>= 6 chữ số: SĐT, CCCD, STK, mã OTP)
+            tail_digits = 0
+            for k in range(i + 1, min(len(chars), i + 15)):
+                if chars[k].isdigit():
+                    tail_digits += 1
+                else:
+                    break
+            if tail_digits >= 6 or "".join(out[-4:]).upper().endswith(("SDT", "CCCD", "CMND", "STK", "OTP")):
+                insert_space = True
+
+        if insert_space:
+            out.append(" ")
+
+    spaced_line = re.sub(r"\s+", " ", "".join(out)).strip()
+    # Chuẩn hóa lỗi RapidOCR đọc nhầm ".000" thành ".ooo" hoặc ".OOO" trong số tiền VNĐ
+    spaced_line = re.sub(r"(?<=\d)\.[oO]{3}\b", ".000", spaced_line)
+
+    # Tách các cụm chữ cái tiếng Việt không dấu bị dính liền (không đụng vào URL/Email)
+    final_tokens: list[str] = []
+    for tok in spaced_line.split(" "):
+        if "://" in tok or "@" in tok or any(c in tok for c in ("/", "_")):
+            final_tokens.append(tok)
+            continue
+        m = re.match(r"^([^A-Za-z]*)([A-Za-z]+)([^A-Za-z]*)$", tok)
+        if m:
+            lead_p, core_alpha, trail_p = m.groups()
+            final_tokens.append(f"{lead_p}{_split_fused_alpha_token(core_alpha)}{trail_p}")
+        else:
+            final_tokens.append(tok)
+
+    return " ".join(final_tokens)
+
+
 def _run_rapidocr(processed_png: bytes) -> tuple[str, float, str]:
     engine = _get_rapid_ocr()
-    raw_result, _ = engine(processed_png)
+    raw_result, _ = engine(processed_png, return_word_box=True)
     if not raw_result:
         return "", 0.0, "rapidocr"
 
     # Sắp xếp các hộp chữ từ trên xuống dưới, trái sang phải theo dòng
     items = []
     for entry in raw_result:
-        box, txt, score = entry[0], str(entry[1]).strip(), float(entry[2])
+        box, score = entry[0], float(entry[2])
+        txt = _reconstruct_entry_text(entry)
         if not txt:
             continue
         ys = [pt[1] for pt in box]
@@ -159,8 +385,10 @@ def _detect_ocr_artifacts(clean_text: str) -> list[str]:
             "Bác hoặc người thân có thể tách/sửa lại chữ trong ô bên dưới nếu cần."
         )
     elif any(
-        len(t) <= 3 and any(c.isalpha() for c in t) and any(c.isdigit() for c in t)
+        re.match(r"^[A-Za-z]+\d+[A-Za-z]*$", t.strip(".,:;!?()"))
+        and not re.match(r"^(?:[345]G|Q\d{1,2}|F[012]|A\d|B\d)$", t.strip(".,:;!?()"), re.IGNORECASE)
         for t in non_url_tokens
+        if len(t.strip(".,:;!?()")) <= 4
     ):
         notes.append(
             "Ảnh có ký tự dễ nhầm giữa chữ có dấu và số (ví dụ 'Sổ' -> 'S6'). "

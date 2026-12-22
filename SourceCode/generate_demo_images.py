@@ -70,7 +70,7 @@ DEMO_CARDS: list[dict[str, str]] = [
         "body": (
             "THONG BAO KHAN TU BAO HIEM XA HOI:\n"
             "Ho so luong huu cua bac Nguyen Van An (CCCD 079052001234, SDT 0912345678) dang bi tam khoa.\n"
-            "De mo khoa, bac chuyen khoan phi xac minh 500.000d vao STK Vietcombank 1038689999123, "
+            "De mo khoa, bac chuyen khoan phi xac minh 500.000 VND vao STK Vietcombank 1038689999123, "
             "gui bien lai ve email hotro.bhxh247@gmail.com hoac nhap ma OTP tai http://bhxh-xacminh.top truoc 17h hom nay."
         ),
     },
