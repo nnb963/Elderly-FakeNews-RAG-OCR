@@ -211,6 +211,27 @@ def get_elderly_css(px: int = 24) -> str:
     """
 
 
+def pick_safety_rule(rag_matches, signals) -> str:
+    """Chọn quy tắc an toàn sát với chủ đề (Sức khỏe/Thuốc men vs. Tiền bạc/Giấy tờ)."""
+    health_keywords = ("y tế", "bệnh viện", "ung thư", "tiểu đường", "huyết áp", "thuốc", "vắc xin", "sức khỏe")
+    is_health = any(getattr(s, "id", "") == "chua_benh_than_ky" for s in (signals or []))
+    if not is_health and rag_matches:
+        joined_rag = " ".join(
+            f"{getattr(m, 'source_name', '')} {getattr(m, 'title', '')}" for m in rag_matches
+        ).lower()
+        is_health = any(kw in joined_rag for kw in health_keywords)
+
+    if is_health:
+        return (
+            "🏥 <em>Quy tắc an toàn sức khỏe:</em> Với mọi mẹo dân gian hay thực phẩm quảng cáo chữa bệnh trên mạng, "
+            "Bác tuyệt đối không tự ý ngưng đơn thuốc đang dùng và hãy hỏi trực tiếp bác sĩ điều trị của Bác."
+        )
+    return (
+        "📞 <em>Quy tắc an toàn tiền bạc:</em> Khi có ai nhắn tin giục chuyển tiền, hỏi mã số ngân hàng hoặc dọa khóa lương hưu, "
+        "Bác cứ bình tĩnh cúp máy và bấm gọi điện trực tiếp vào số cũ của con cháu trong nhà."
+    )
+
+
 def render_elderly_gov_sources(rag_matches) -> str:
     """Hiển thị thông tin từ cơ quan nhà nước bằng lời lẽ hoàn toàn đời thường (không dùng từ RAG / %)."""
     if not rag_matches:
@@ -341,13 +362,14 @@ def render_elderly_view(
 
         # Thẻ 2: Bác nên làm gì ngay bây giờ?
         if exp_khuyen:
+            safety_rule_html = pick_safety_rule(v.rag_matches, v.rules.get("signals", []))
             st.markdown(
                 f"""
                 <div class="ob-card" style="background:#EFF6FF; border-color:#93C5FD;">
                   <p class="ob-card-title">👉 Bác nên làm gì ngay bây giờ?</p>
                   <div><strong>{html.escape(exp_khuyen)}</strong></div>
                   <div style="margin-top:12px; color:#1E3A8A;">
-                    📞 <em>Quy tắc an toàn:</em> Khi có ai nhắn tin giục chuyển tiền hoặc dọa khóa lương hưu, Bác cứ bình tĩnh cúp máy và bấm gọi điện trực tiếp vào số cũ của con cháu trong nhà.
+                    {safety_rule_html}
                   </div>
                 </div>
                 """,

@@ -66,7 +66,7 @@ Bạn nhận được:
 Nhiệm vụ:
 1. Đưa ra đánh giá độc lập. Nếu có bằng chứng từ kho tri thức chính thống (Bộ Y tế, BHXH Việt Nam, Cục ATTT, Ngân hàng Nhà nước...), hãy ưu tiên dựa vào căn cứ đó và nêu rõ tên cơ quan trong phần lý do.
 2. Giải thích cụ thể chi tiết nào trong tin khiến tin đó đáng ngờ hoặc an toàn.
-3. Đưa ra lời khuyên hành động thực tế, an toàn tiếp theo (ví dụ: không bấm link, không chuyển tiền vội, gọi điện hỏi con cháu hoặc số tổng đài chính thức).
+3. Trường "loi_khuyen" BẮT BUỘC viết thành 1-2 câu tiếng Việt đầy đủ hướng dẫn hành động an toàn tiếp theo (ví dụ: không tự ý bỏ thuốc bác sĩ kê, không bấm link, gọi hỏi con cháu). TUYỆT ĐỐI KHÔNG điền đường dẫn URL vào "loi_khuyen" hay "ly_do".
 
 {addressing}
 
@@ -227,6 +227,48 @@ def build_offline_explanation(
     }
 
 
+def _is_url_only_or_too_short(text: str, min_alpha: int = 16) -> bool:
+    without_urls = re.sub(r"https?://\S+|www\.\S+", "", text or "").strip()
+    alpha_chars = sum(1 for ch in without_urls if ch.isalpha())
+    return alpha_chars < min_alpha
+
+
+def _sanitize_llm_fields(
+    parsed: dict,
+    rag_matches: list[RagMatch] | None,
+    elderly_mode: bool,
+    pronoun: str,
+) -> dict:
+    addr = pronoun if elderly_mode else "Bạn"
+    top_rag = rag_matches[0] if rag_matches else None
+
+    ly_do = re.sub(r"^\s*https?://\S+\s*$", "", parsed.get("ly_do", "")).strip()
+    if _is_url_only_or_too_short(ly_do):
+        if top_rag:
+            ly_do = f"Theo thông tin đối chiếu từ {top_rag.source_name}: {top_rag.fact_summary}"
+        else:
+            ly_do = "Nội dung có dấu hiệu bất thường cần kiểm chứng kỹ nguồn gốc trước khi tin tưởng."
+    parsed["ly_do"] = ly_do
+
+    loi_khuyen = re.sub(r"https?://\S+", "", parsed.get("loi_khuyen", "")).strip(" -–—,:;.")
+    if _is_url_only_or_too_short(loi_khuyen):
+        if top_rag and top_rag.elderly_advice:
+            loi_khuyen = top_rag.elderly_advice
+            if elderly_mode and addr not in loi_khuyen:
+                loi_khuyen = f"{addr} lưu ý: {loi_khuyen}"
+        elif parsed.get("danh_gia") == "lua_dao":
+            loi_khuyen = (
+                f"{addr} tuyệt đối không làm theo, không bấm vào đường link lạ, không chuyển tiền "
+                "và hãy hỏi lại người thân hoặc cơ quan chính thức."
+            )
+        elif parsed.get("danh_gia") == "dang_ngo":
+            loi_khuyen = f"{addr} khoan làm theo ngay, hãy gọi hỏi con cháu hoặc bác sĩ chuyên môn để kiểm tra lại."
+        else:
+            loi_khuyen = f"{addr} vẫn giữ nguyên tắc không bao giờ cung cấp mã OTP hay mật khẩu ngân hàng cho người lạ."
+    parsed["loi_khuyen"] = loi_khuyen
+    return parsed
+
+
 def _parse_llm_json(raw_text: str, cited_sources: list[str], provider: str) -> dict:
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
@@ -305,7 +347,8 @@ def analyze_news(
             response.raise_for_status()
             candidates = response.json().get("candidates", [])
             content = candidates[0]["content"]["parts"][0]["text"]
-            return _parse_llm_json(content, cited_sources, f"gemini ({GEMINI_MODEL})")
+            parsed = _parse_llm_json(content, cited_sources, f"gemini ({GEMINI_MODEL})")
+            return _sanitize_llm_fields(parsed, rag_matches, elderly_mode, pronoun)
 
         payload = {
             "model": MODEL_NAME,
@@ -321,7 +364,8 @@ def analyze_news(
         response.raise_for_status()
         _ollama_down_until = 0.0
         content = response.json()["message"]["content"]
-        return _parse_llm_json(content, cited_sources, f"ollama ({MODEL_NAME})")
+        parsed = _parse_llm_json(content, cited_sources, f"ollama ({MODEL_NAME})")
+        return _sanitize_llm_fields(parsed, rag_matches, elderly_mode, pronoun)
 
     except (requests.exceptions.ConnectionError, requests.exceptions.ConnectTimeout):
         if provider == "ollama":

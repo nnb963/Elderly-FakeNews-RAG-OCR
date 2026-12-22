@@ -76,3 +76,63 @@ def test_ollama_circuit_breaker_skips_repeated_dead_connections():
     assert mock_post.call_count == 1
     llm_engine.reset_circuit_breaker()
 
+
+def test_llm_bare_url_in_loi_khuyen_is_replaced_with_actionable_vietnamese_advice():
+    llm_engine.reset_circuit_breaker()
+    rag = [
+        RagMatch(
+            id="kb_01",
+            title="Bộ Y tế bác bỏ thông tin nước chanh mật ong chữa khỏi ung thư",
+            category="tin_gia_da_bac_bo",
+            fact_summary="Bộ Y tế và Bệnh viện K khẳng định không có bằng chứng khoa học nào chứng minh nước chanh trị ung thư.",
+            elderly_advice="Bác tuyệt đối không tự ý bỏ phác đồ điều trị ung thư của bác sĩ chuyên khoa.",
+            source_name="Bộ Y tế Việt Nam",
+            source_url="https://moh.gov.vn",
+            published_date="2025-11-10",
+            similarity=0.62,
+        )
+    ]
+    fake_resp = MagicMock()
+    fake_resp.raise_for_status.return_value = None
+    fake_resp.json.return_value = {
+        "message": {
+            "content": '{"danh_gia":"lua_dao","do_tin_cay":0.9,"ly_do":"Bộ Y tế đã bác bỏ tin đồn này.","loi_khuyen":"https://moh.gov.vn","do_nguy_hiem":4}'
+        }
+    }
+    with patch("llm_engine.requests.post", return_value=fake_resp):
+        res = llm_engine.analyze_news(
+            masked_text="uống nước chanh trị ung thư",
+            ml_label=0,
+            ml_confidence=0.75,
+            rule_signals=[],
+            rag_matches=rag,
+            elderly_mode=True,
+        )
+    assert res["ok"] is True
+    assert not res["loi_khuyen"].startswith("http")
+    assert "Bác" in res["loi_khuyen"]
+    assert len(res["loi_khuyen"]) >= 30
+
+
+def test_elderly_ui_picks_contextual_health_vs_financial_safety_rule():
+    import elderly_ui
+
+    rag_health = [
+        RagMatch(
+            id="kb_01",
+            title="Chanh trị ung thư",
+            category="tin_gia_da_bac_bo",
+            fact_summary="Sai sự thật.",
+            elderly_advice="Hỏi bác sĩ.",
+            source_name="Bộ Y tế Việt Nam",
+            source_url="https://moh.gov.vn",
+            published_date="2025-11-10",
+            similarity=0.6,
+        )
+    ]
+    health_tip = elderly_ui.pick_safety_rule(rag_health, [])
+    money_tip = elderly_ui.pick_safety_rule([], [])
+    assert "bác sĩ" in health_tip.lower()
+    assert "con cháu" in money_tip.lower()
+
+
