@@ -85,3 +85,20 @@ def test_elderly_tts_variant_renders_large_button_and_escapes_xss():
     rendered = app_helpers.build_tts_html(payload, variant="elderly")
     assert "</script><script>" not in rendered.lower()
     assert "NGHE ĐỌC KẾT QUẢ" in rendered
+
+
+def test_top_padding_clears_streamlit_fixed_header_in_both_modes(tmp_path, monkeypatch):
+    import re
+    import elderly_ui
+
+    elderly_css = elderly_ui.get_elderly_css(24)
+    m_el = re.search(r"padding-top:\s*([0-9.]+)rem", elderly_css)
+    assert m_el and float(m_el.group(1)) >= 3.5, "Elderly UI padding-top too small; clipped by stHeader!"
+
+    _isolate_logs(tmp_path, monkeypatch)
+    at = AppTest.from_file(APP_PATH, default_timeout=30)
+    at.run()
+    joined_md = "\n".join(m.value for m in at.markdown)
+    m_ev = re.search(r"\.block-container\s*\{[^}]*padding-top:\s*([0-9.]+)rem", joined_md)
+    assert m_ev and float(m_ev.group(1)) >= 3.5, "Evidence UI padding-top too small; clipped by stHeader!"
+

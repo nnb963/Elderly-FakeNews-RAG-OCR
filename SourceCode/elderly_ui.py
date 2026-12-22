@@ -70,8 +70,14 @@ def get_elderly_css(px: int = 24) -> str:
     }}
     .block-container {{
       max-width: 860px !important;
-      padding-top: 1.1rem !important;
+      padding-top: 4.2rem !important;
       padding-bottom: 4rem !important;
+    }}
+    header[data-testid="stHeader"] {{
+      background: transparent !important;
+    }}
+    [data-testid="stAppDeployButton"], .stDeployButton, [data-testid="stHeaderActionElements"] {{
+      display: none !important;
     }}
     .ob-hero {{
       background: #1B4332;

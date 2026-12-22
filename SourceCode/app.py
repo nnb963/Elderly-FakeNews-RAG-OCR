@@ -108,7 +108,9 @@ html, body, .stApp {{
   color-scheme: light;
 }}
 
-.block-container {{ padding-top: 1.4rem; padding-bottom: 4rem; max-width: 820px; }}
+.block-container {{ padding-top: 4.2rem !important; padding-bottom: 4rem; max-width: 820px; }}
+header[data-testid="stHeader"] {{ background: transparent !important; }}
+[data-testid="stAppDeployButton"], .stDeployButton, [data-testid="stHeaderActionElements"] {{ display: none !important; }}
 #MainMenu, footer {{ visibility: hidden; }}
 
 .masthead {{
