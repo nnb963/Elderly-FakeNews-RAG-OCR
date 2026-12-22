@@ -22,6 +22,7 @@ import streamlit.components.v1 as components
 
 from audit_logger import LOG_FILE, log_check, log_feedback, undo_logged_feedback
 import app_helpers
+import elderly_ui
 import feedback_queue
 import generate_demo_images
 import llm_engine
@@ -48,8 +49,12 @@ st.set_page_config(
 
 cfg_now = system_config.load_config()
 
+raw_ui_param = str(st.query_params.get("ui", "")).strip().lower()
+LOCKED_ELDERLY_UI = raw_ui_param in ("ongba", "elderly")
+
 # ── Trạng thái phiên ─────────────────────────────────────────────────────────
 for key, default in [
+    ("ui_mode", "elderly" if LOCKED_ELDERLY_UI else "evidence"),
     ("verdict", None),
     ("feedback_done", False),
     ("last_feedback_id", ""),
@@ -62,6 +67,9 @@ for key, default in [
     ("font_level", "Lớn"),
 ]:
     st.session_state.setdefault(key, default)
+
+if LOCKED_ELDERLY_UI:
+    st.session_state.ui_mode = "elderly"
 
 FONT_MAP = {
     "Thường": 16,
@@ -427,6 +435,39 @@ def render_rag_cards(matches) -> str:
 
 def render_tts_player(speech_text: str) -> None:
     components.html(app_helpers.build_tts_html(speech_text), height=62)
+
+
+def _set_ui_mode(mode: str) -> None:
+    st.session_state.ui_mode = mode
+
+
+# ── Thanh chuyển đổi 1 chạm: Giao diện Bằng chứng Kỹ thuật <-> Giao diện Ông Bà
+if not LOCKED_ELDERLY_UI:
+    sw_c1, sw_c2 = st.columns(2)
+    sw_c1.button(
+        "🔬 Giao diện Demo Bằng chứng (SE104)",
+        key="switch_to_evidence_ui",
+        type="primary" if st.session_state.ui_mode == "evidence" else "secondary",
+        on_click=_set_ui_mode,
+        args=("evidence",),
+        width="stretch",
+    )
+    sw_c2.button(
+        "👵 Giao diện Ông Bà (Dùng thực tế)",
+        key="switch_to_elderly_ui",
+        type="primary" if st.session_state.ui_mode == "elderly" else "secondary",
+        on_click=_set_ui_mode,
+        args=("elderly",),
+        width="stretch",
+    )
+
+if st.session_state.ui_mode == "elderly":
+    elderly_ui.render_elderly_view(
+        ensure_demo_images_fn=_ensure_demo_images,
+        run_verdict_check_fn=_run_verdict_check,
+        locked_mode=LOCKED_ELDERLY_UI,
+    )
+    st.stop()
 
 
 # ── Đầu trang & Thanh trợ năng cho Người lớn tuổi ────────────────────────────
