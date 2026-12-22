@@ -465,19 +465,7 @@ def render_elderly_view(
             else:
                 st.error("Tấm hình này chưa đọc được chữ. Bác thử chọn tấm hình rõ nét hơn nhé.")
 
-    st.markdown(f"<p style='font-size:{px - 2}px; font-weight:700; margin:12px 0 8px;'>Hoặc Bác bấm thử ngay 1 trong 4 tình huống mẫu thường gặp dưới đây:</p>", unsafe_allow_html=True)
     ensure_demo_images_fn()
-    row1_c1, row1_c2 = st.columns(2)
-    row2_c1, row2_c2 = st.columns(2)
-    grid_cols = [row1_c1, row1_c2, row2_c1, row2_c2]
-    for idx, (fname, card_label) in enumerate(ELDERLY_DEMO_CARDS):
-        grid_cols[idx].button(
-            card_label,
-            key=f"elderly_demo_{idx}",
-            on_click=_auto_check_demo_image,
-            args=(fname,),
-            width="stretch",
-        )
 
     st.write("")
     st.markdown(

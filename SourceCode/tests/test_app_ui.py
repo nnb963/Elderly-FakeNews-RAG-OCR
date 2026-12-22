@@ -2,12 +2,14 @@ import os
 from streamlit.testing.v1 import AppTest
 import audit_logger
 import feedback_queue
+import generate_demo_images
+import ocr_engine
 
 
 APP_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app.py"))
 
 
-def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict(tmp_path, monkeypatch):
+def test_app_renders_clean_upload_ui_ocr_and_rag_verdict(tmp_path, monkeypatch):
     monkeypatch.setattr(audit_logger, "LOG_FILE", str(tmp_path / "audit_test.csv"))
     monkeypatch.setattr(feedback_queue, "PENDING_FILE", str(tmp_path / "pending_test.csv"))
 
@@ -15,19 +17,19 @@ def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict(tmp_path, monkeypatch
     at.run()
     assert not at.exception
 
-    # Phải có nút chọn ảnh mẫu demo OCR cho người lớn tuổi
+    # Các nút chọn ảnh mẫu thử nhanh phải được ẩn để giao diện sạch khi upload ảnh thật
     demo_btns = [b for b in at.button if b.key and b.key.startswith("demo_img_")]
-    assert len(demo_btns) >= 4
+    assert len(demo_btns) == 0
 
-    # Bấm thử ảnh mẫu số 1 (lừa đảo BHXH lương hưu) -> tự trích xuất OCR vào ô chữ
-    demo_btns[0].click().run()
-    assert not at.exception
-    assert len(at.session_state["ocr_text"].strip()) >= 25
+    # Mô phỏng luồng người dùng upload tệp 01_scam_bhxh_luong_huu.png qua OCR -> Kiểm tra
+    demo_dir = generate_demo_images.DEFAULT_OUT_DIR
+    img_path = os.path.join(demo_dir, "01_scam_bhxh_luong_huu.png")
+    with open(img_path, "rb") as f:
+        ocr_res = ocr_engine.extract_text_from_image(f.read())
+    assert ocr_res.ok and len(ocr_res.text.strip()) >= 25
 
-    # Bấm nút kiểm tra ảnh vừa trích xuất
-    check_ocr_btns = [b for b in at.button if b.key == "btn_check_ocr"]
-    assert len(check_ocr_btns) == 1
-    check_ocr_btns[0].click().run()
+    at.text_area(key="ocr_text").set_value(ocr_res.text).run()
+    at.button(key="btn_check_ocr").click().run()
     assert not at.exception
 
     v = at.session_state["verdict"]
@@ -36,14 +38,10 @@ def test_app_renders_elderly_mode_ocr_demo_and_rag_verdict(tmp_path, monkeypatch
     assert v.level in ("dang_ngo", "nguy_hiem")
 
     # Kiểm tra bấm phản hồi -> xuất hiện nút Hoàn tác (Undo) thay vì ghi thẳng vào tập train
-    fb_no = [b for b in at.button if b.key == "fb_no"]
-    assert len(fb_no) == 1
-    fb_no[0].click().run()
+    at.button(key="fb_no").click().run()
     assert not at.exception
     assert at.session_state["last_feedback_id"] != ""
 
-    undo_btns = [b for b in at.button if b.key == "fb_undo"]
-    assert len(undo_btns) == 1
-    undo_btns[0].click().run()
+    at.button(key="fb_undo").click().run()
     assert not at.exception
     assert at.session_state["last_feedback_id"] == ""

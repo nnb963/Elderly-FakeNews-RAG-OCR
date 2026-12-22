@@ -535,20 +535,7 @@ with tab_img:
             }
             st.session_state.verdict = None
 
-    st.caption("Hoặc bấm chọn 1 trong 5 ảnh chụp màn hình mẫu dưới đây để thử nhanh:")
     _ensure_demo_images()
-    for row_slice in ((0, 3), (3, 5)):
-        slice_items = DEMO_IMAGE_LABELS[row_slice[0] : row_slice[1]]
-        dcols = st.columns(len(slice_items))
-        for col_idx, (fname, btn_label) in enumerate(slice_items):
-            global_idx = row_slice[0] + col_idx
-            dcols[col_idx].button(
-                btn_label,
-                key=f"demo_img_{global_idx}",
-                on_click=_load_demo_image,
-                args=(fname,),
-                width="stretch",
-            )
 
     meta = st.session_state.ocr_meta
     if meta:
